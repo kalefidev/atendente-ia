@@ -1,0 +1,35 @@
+import { generateText, stepCountIs, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
+import { createMCPClient, type MCPTransport } from '@ai-sdk/mcp';
+import { Experimental_StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
+import { fileURLToPath } from 'node:url';
+import { protegerConfirmacao } from './guardrails.ts';
+import { PROMPT } from './prompt.ts';
+
+export const MAX_PASSOS = 6;
+
+/** Conecta no servidor MCP da loja: HTTP se MCP_URL existir, senão sobe o servidor por stdio. */
+export async function conectarMcp(env = process.env, transporte?: MCPTransport) {
+  const transport =
+    transporte ??
+    (env.MCP_URL
+      ? { type: 'http' as const, url: env.MCP_URL, headers: { authorization: `Bearer ${env.MCP_TOKEN}` } }
+      : new Experimental_StdioMCPTransport({
+          command: process.execPath,
+          args: ['--import', 'tsx', fileURLToPath(import.meta.resolve('@atendente/mcp-loja/stdio'))],
+          env: env as Record<string, string>,
+        }));
+  return createMCPClient({ transport });
+}
+
+export function criarAgente({ model, tools }: { model: LanguageModel; tools: ToolSet }) {
+  return async function responder(historico: ModelMessage[]) {
+    const r = await generateText({
+      model,
+      instructions: PROMPT,
+      messages: historico,
+      tools: protegerConfirmacao(tools, historico),
+      stopWhen: stepCountIs(MAX_PASSOS),
+    });
+    return { texto: r.text, mensagens: [...historico, ...r.response.messages] };
+  };
+}
