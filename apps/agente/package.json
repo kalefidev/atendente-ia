@@ -11,6 +11,7 @@
     "@ai-sdk/mcp": "^2.0.115",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ai": "^7.1.5",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@atendente/mcp-loja": "*"
   }
 }

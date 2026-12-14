@@ -47,3 +47,15 @@ npx @modelcontextprotocol/inspector --cli npx tsx packages/mcp-loja/src/stdio.ts
 ```
 
 Erros da API (timeout, 404, estoque, fora do ar) voltam como texto para o modelo repassar ao cliente.
+
+### Agente
+
+```bash
+npm run chat   # conversa no terminal; sobe o servidor MCP por stdio (ou usa MCP_URL + MCP_TOKEN)
+```
+
+- Provedor trocável por `LLM_PROVIDER`: `google` (padrão, `GOOGLE_API_KEY`) ou `anthropic` (`ANTHROPIC_API_KEY`); modelo opcional em `LLM_MODEL`.
+- Até 6 passos por resposta (chamadas de tool incluídas).
+- Pedido em 2 fases: `criar_pedido_rascunho` só monta o resumo. `confirmar_pedido` fica bloqueado até a última fala do cliente ser um "sim" (`apps/agente/src/guardrails.ts`), mesmo que o modelo tente antes.
+
+Os testes usam um modelo falso e a API mockada, então rodam sem chave e sem a loja no ar.

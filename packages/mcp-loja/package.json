@@ -2,7 +2,10 @@
   "name": "@atendente/mcp-loja",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./stdio": "./src/stdio.ts"
+  },
   "scripts": {
     "start": "tsx --env-file-if-exists=../../.env src/stdio.ts",
     "start:http": "tsx --env-file-if-exists=../../.env src/http.ts"

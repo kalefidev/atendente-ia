@@ -18,6 +18,7 @@
     "chat": "npm run chat -w @atendente/agente"
   },
   "devDependencies": {
+    "@ai-sdk/provider": "^4.0.40",
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.12",
     "eslint": "^10.17.0",
