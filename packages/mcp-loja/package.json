@@ -4,8 +4,8 @@
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {
-    "start": "tsx src/stdio.ts",
-    "start:http": "tsx src/http.ts"
+    "start": "tsx --env-file-if-exists=../../.env src/stdio.ts",
+    "start:http": "tsx --env-file-if-exists=../../.env src/http.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
