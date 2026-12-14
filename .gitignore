@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+.vercel/
+.env
+.env.*
+!.env.example
+*.log
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.claude/
