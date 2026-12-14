@@ -1,0 +1,16 @@
+{
+  "name": "@atendente/agente",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "chat": "tsx --env-file-if-exists=../../.env src/chat.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.120",
+    "@ai-sdk/google": "^4.0.139",
+    "@ai-sdk/mcp": "^2.0.115",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ai": "^7.1.5",
+    "zod": "^4.6.7"
+  }
+}
