@@ -36,7 +36,8 @@ const url = process.env.SUPABASE_TESTE_URL;
 const chave = process.env.SUPABASE_TESTE_KEY;
 
 describe.skipIf(!url || !chave)('POST /mensagens (Supabase local)', () => {
-  const supabase = createClient(url!, chave!, { auth: { persistSession: false } });
+  // O corpo do describe roda mesmo quando ele é pulado: o fallback só evita o erro de URL vazia.
+  const supabase = createClient(url || 'http://127.0.0.1:54321', chave || 'pulado', { auth: { persistSession: false } });
   const memoria = criarMemoria(supabase, 'segredo-de-teste');
   const TOKEN = 'token-teste';
   let recebidos: ModelMessage[][] = [];
