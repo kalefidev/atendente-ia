@@ -145,6 +145,13 @@ Next.js (App Router) com Supabase Auth (e-mail e senha). As variáveis vêm do `
 
 **Acesso:** o painel lê as tabelas com a sessão do usuário, então quem decide o que aparece é o RLS. Só entra quem tem `papel: "atendente"` no `app_metadata` (campo que só o admin muda). Sem esse papel, ou sem login, as consultas voltam vazias. Pelo painel dá para mudar só `estado` e `atualizada_em` da conversa e gravar mensagens com autor `humano`.
 
+Testes: os componentes (Vitest + Testing Library) rodam no `npm test`. O teste ponta a ponta usa o modelo, o RAG e o Supabase de verdade, então fica fora do CI:
+
+```bash
+npx playwright install chromium   # uma vez
+npm run e2e   # sobe a API e o painel, cria o atendente de teste e: simulador → pergunta de frete → resposta com [fonte: frete.md] → assumir → responder → devolver
+```
+
 Criar um atendente: crie o usuário em Authentication → Users no Supabase e rode no SQL Editor:
 
 ```sql
