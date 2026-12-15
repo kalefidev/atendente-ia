@@ -17,7 +17,8 @@
     "mcp:http": "npm run start:http -w @atendente/mcp-loja",
     "chat": "npm run chat -w @atendente/agente",
     "indexar": "npm run indexar -w @atendente/agente",
-    "api": "npm run api -w @atendente/agente"
+    "api": "npm run api -w @atendente/agente",
+    "evals": "tsx --env-file-if-exists=.env evals/rodar.ts"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.40",

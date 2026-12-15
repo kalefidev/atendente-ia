@@ -42,7 +42,7 @@ export async function conectarMcp(env = process.env, transporte?: MCPTransport) 
   return createMCPClient({ transport });
 }
 
-export function criarAgente({ model, tools }: { model: LanguageModel; tools: ToolSet }) {
+export function criarAgente({ model, tools, maxRetries }: { model: LanguageModel; tools: ToolSet; maxRetries?: number }) {
   return async function responder(historico: ModelMessage[]) {
     const r = await generateText({
       model,
@@ -50,6 +50,7 @@ export function criarAgente({ model, tools }: { model: LanguageModel; tools: Too
       messages: historico,
       tools: protegerConfirmacao(tools, historico),
       stopWhen: stepCountIs(MAX_PASSOS),
+      maxRetries,
     });
     return {
       texto: r.text,

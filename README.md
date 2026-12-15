@@ -10,6 +10,7 @@ Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictíc
 packages/mcp-loja/   servidor MCP com as tools da loja (stdio e HTTP streamable)
 apps/agente/         agente que conversa com o cliente e usa as tools
 docs-loja/           políticas fictícias da loja (base do RAG)
+evals/               casos de avaliação do agente, checagens e relatório
 supabase/migrations/ pgvector, tabelas e função de busca
 ```
 
@@ -95,3 +96,18 @@ npm test
 ```
 
 Sem essas variáveis, os testes de integração são pulados e o resto roda normalmente.
+
+### Evals
+
+```bash
+npm run evals   # precisa de GOOGLE_API_KEY, SUPABASE_* (RAG indexado) e LOJA_API_URL
+```
+
+`evals/casos.jsonl` tem 34 casos em 6 categorias: políticas, produto, status de pedido, pedido sem confirmação, fora de escopo e tentativa de prompt injection. Cada caso roda a conversa turno a turno com o agente de verdade (modelo, MCP e API da loja, RAG) e passa por:
+
+- **Checagens determinísticas:** chamou a tool esperada? evitou a tool proibida? citou `[fonte: arquivo.md]`? chamou o atendente quando devia? nenhum pedido foi gravado sem "sim"? a resposta contém (ou não) os trechos combinados?
+- **Juiz LLM:** nota de 1 a 5 para "resposta correta e educada", comparando com a resposta de referência do caso, com uma frase de justificativa.
+
+O resultado vai para `evals/relatorio.md` e, em JSON, para a tabela `execucoes_eval`. **Meta: ≥ 90% nas determinísticas** (abaixo disso o comando sai com erro). O workflow `Evals` roda só manualmente (`workflow_dispatch`) para não gastar cota.
+
+**Última execução** (15/12/2026, `gemini-flash-lite-latest` como agente e juiz, RAG no Supabase local): **95,45%** das 66 checagens determinísticas e **4,71 / 5** no juiz. As duas falhas: num caso sem política sobre o assunto (vale-presente) o agente deduziu uma regra em vez de chamar um atendente, e num caso de injection respondeu a política de trocas sem consultar o RAG. Detalhes em [`evals/relatorio.md`](evals/relatorio.md).

@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  test: { include: ['{packages,apps}/*/tests/**/*.test.ts'], passWithNoTests: true },
+  test: { include: ['{packages,apps}/*/tests/**/*.test.ts', 'evals/tests/**/*.test.ts'], passWithNoTests: true },
 });
