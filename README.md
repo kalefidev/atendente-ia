@@ -8,7 +8,9 @@ Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictíc
 
 ```
 packages/mcp-loja/   servidor MCP com as tools da loja (stdio e HTTP streamable)
-apps/agente/         agente que conversa com o cliente e usa as tools
+apps/agente/         agente que conversa com o cliente e usa as tools (+ webhook POST /mensagens)
+apps/painel/         painel Next.js: conversas, assumir/devolver, evals e simulador
+n8n/                 docker compose (n8n + Evolution API) e workflows exportados
 docs-loja/           políticas fictícias da loja (base do RAG)
 evals/               casos de avaliação do agente, checagens e relatório
 supabase/migrations/ pgvector, tabelas e função de busca
@@ -85,7 +87,7 @@ npm run api   # http://localhost:3000, exige "Authorization: Bearer $WEBHOOK_TOK
 - **Memória:** uma conversa por canal + contato (tabelas `conversas` e `mensagens`). O agente recebe as últimas 20 mensagens, incluindo as chamadas de tool dos turnos anteriores (assim o "sim" seguinte ainda acha o rascunho do pedido).
 - **Idempotência:** o mesmo `id` entregue de novo volta com `duplicada: true` e não chama o modelo (garantido por `unique` no banco, vale também para entregas simultâneas).
 - **Humano no circuito:** quando o agente chama a tool `chamar_atendente` (não sabe, falta política, cliente pediu pessoa) ou o modelo falha, a conversa vai para `aguardando_humano`. Com `aguardando_humano` ou `humano`, o agente não responde (`resposta: null`).
-- **Dado pessoal mínimo:** o telefone não é guardado; fica só o HMAC (`CONTATO_SEGREDO`) e os 4 últimos dígitos.
+- **Dado pessoal mínimo:** o telefone não fica em texto aberto: o painel vê só os 4 últimos dígitos, a conversa é achada pelo HMAC (`CONTATO_SEGREDO`) e o número só volta a ser lido, cifrado com AES-256-GCM, para o atendente responder pelo WhatsApp.
 
 Testes de integração do webhook rodam contra o Supabase local (no CI também):
 
@@ -96,6 +98,65 @@ npm test
 ```
 
 Sem essas variáveis, os testes de integração são pulados e o resto roda normalmente.
+
+### WhatsApp com n8n e Evolution API
+
+```bash
+npm run api   # a API do agente, que o n8n chama
+npm run n8n   # docker compose: Postgres, Evolution API (127.0.0.1:8080) e n8n (127.0.0.1:5678)
+```
+
+O n8n importa e ativa os workflows de `n8n/workflows/` ao subir (mesmo id = sobrescreve). Os JSON não guardam credenciais: os nós leem URLs e chaves do `.env` com `$env` (só as variáveis listadas no compose chegam ao n8n).
+
+| Workflow | O que faz |
+|---|---|
+| `1-mensagem-recebida` | webhook da Evolution → descarta grupo, status, mídia e mensagens da própria loja → `POST /mensagens` do agente → envia a resposta; se veio `pedido` na resposta, chama o workflow 2 |
+| `2-pedido-confirmado` | mensagem de confirmação com número e total do pedido + linha na tabela `pedidos_confirmados` (Supabase; o mesmo pedido não duplica) |
+| `3-alerta-humano` | a cada 5 min, conversas em `aguardando_humano` sem atividade entre 10 e 15 min → um alerta no WhatsApp da equipe (`ALERTA_WHATSAPP`) com o link de cada conversa no painel |
+| `4-enviar-humano` | o painel manda a mensagem do atendente (`Authorization: Bearer $WEBHOOK_TOKEN`) → Evolution envia ao cliente |
+
+Quando o agente grava um pedido (`confirmar_pedido`), `POST /mensagens` devolve também `pedido: { id, totalCentavos, status }`.
+
+Conectar um número (uma vez): crie a instância e leia o QR code no WhatsApp do aparelho (Aparelhos conectados).
+
+```bash
+curl -X POST http://localhost:8080/instance/create -H "apikey: $EVOLUTION_API_KEY" -H "Content-Type: application/json" \
+  -d '{"instanceName": "atendente", "integration": "WHATSAPP-BAILEYS", "qrcode": true}'
+# o QR também aparece em http://localhost:8080/manager
+```
+
+A Evolution não guarda mensagens nem contatos (`DATABASE_SAVE_DATA_*=false`); o número do cliente fica no Supabase só como HMAC + 4 últimos dígitos, e cifrado (AES-256-GCM) para o atendente conseguir responder.
+
+### Painel de atendimento (Next.js)
+
+```bash
+npm run api      # o simulador usa a API do agente
+npm run painel   # http://localhost:3001
+```
+
+Next.js (App Router) com Supabase Auth (e-mail e senha). As variáveis vêm do `.env` da raiz.
+
+| Página | O que tem |
+|---|---|
+| `/conversas` | lista com filtro por estado (com o agente, aguardando humano, com atendente); atualiza sozinha |
+| `/conversas/[id]` | histórico; **assumir** (o agente para de responder), responder como atendente (no WhatsApp, sai pelo workflow 4 do n8n) e **devolver** ao agente |
+| `/evals` | última execução de `npm run evals`: placar e os casos que falharam |
+| `/simulador` | chat no navegador pelo mesmo `POST /mensagens` do WhatsApp (canal `simulador`): dá para testar sem número de WhatsApp |
+
+**Acesso:** o painel lê as tabelas com a sessão do usuário, então quem decide o que aparece é o RLS. Só entra quem tem `papel: "atendente"` no `app_metadata` (campo que só o admin muda). Sem esse papel, ou sem login, as consultas voltam vazias. Pelo painel dá para mudar só `estado` e `atualizada_em` da conversa e gravar mensagens com autor `humano`.
+
+Testes: os componentes (Vitest + Testing Library) rodam no `npm test`. O teste ponta a ponta usa o modelo, o RAG e o Supabase de verdade, então fica fora do CI:
+
+```bash
+npx playwright install chromium   # uma vez
+npm run e2e   # sobe a API e o painel, cria o atendente de teste e: simulador → pergunta de frete → resposta com [fonte: frete.md] → assumir → responder → devolver
+```
+
+Criar um atendente: crie o usuário em Authentication → Users no Supabase e rode no SQL Editor:
+
+```sql
+update auth.users set raw_app_meta_data = raw_app_meta_data || '{"papel": "atendente"}' where email = 'voce@exemplo.com';
+```
 
 ### Evals
 

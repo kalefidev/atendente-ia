@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ModelMessage } from 'ai';
 import { createClient } from '@supabase/supabase-js';
-import { criarApp, FALHA, type Responder } from '../src/http.ts';
+import { criarApp, FALHA, pedidoConfirmado, type Responder } from '../src/http.ts';
 import { anonimizarContato, criarMemoria, paraMensagens } from '../src/memoria.ts';
 
 describe('dados pessoais e histórico', () => {
@@ -28,6 +28,21 @@ describe('dados pessoais e histórico', () => {
         { autor: 'humano', texto: 'Oi, aqui é a Ana.', passos: null },
       ]),
     ).toEqual([{ role: 'user', content: 'quero 2 velas' }, ...passos, { role: 'assistant', content: 'Oi, aqui é a Ana.' }]);
+  });
+
+  it('devolve o pedido gravado por confirmar_pedido (para o n8n confirmar e registrar)', () => {
+    const resultado = (value: object): ModelMessage => ({
+      role: 'tool',
+      content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'confirmar_pedido', output: { type: 'json', value } as never }],
+    });
+    const pedido = { id: 42, totalCentavos: 11980, status: 'pendente', itens: [] };
+    expect(pedidoConfirmado([resultado({ content: [{ type: 'text', text: JSON.stringify(pedido) }] })])).toEqual({
+      id: 42,
+      totalCentavos: 11980,
+      status: 'pendente',
+    });
+    expect(pedidoConfirmado([resultado({ content: [{ type: 'text', text: 'Estoque insuficiente' }], isError: true })])).toBeNull();
+    expect(pedidoConfirmado([{ role: 'assistant', content: 'Confirma?' }])).toBeNull();
   });
 });
 

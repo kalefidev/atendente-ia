@@ -1,5 +1,11 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  test: { include: ['{packages,apps}/*/tests/**/*.test.ts', 'evals/tests/**/*.test.ts'], passWithNoTests: true },
+  // "@/..." é o alias do painel (apps/painel/tsconfig.json).
+  resolve: { alias: [{ find: /^@\//, replacement: fileURLToPath(new URL('apps/painel/src/', import.meta.url)) }] },
+  test: {
+    include: ['{packages,apps}/*/tests/**/*.test.{ts,tsx}', 'evals/tests/**/*.test.ts'],
+    passWithNoTests: true,
+  },
 });

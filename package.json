@@ -12,13 +12,16 @@
   "scripts": {
     "test": "vitest run",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p apps/painel",
     "mcp": "npm run start -w @atendente/mcp-loja",
     "mcp:http": "npm run start:http -w @atendente/mcp-loja",
     "chat": "npm run chat -w @atendente/agente",
     "indexar": "npm run indexar -w @atendente/agente",
     "api": "npm run api -w @atendente/agente",
-    "evals": "tsx --env-file-if-exists=.env evals/rodar.ts"
+    "evals": "tsx --env-file-if-exists=.env evals/rodar.ts",
+    "n8n": "docker compose -f n8n/docker-compose.yml --env-file .env up -d",
+    "painel": "npm run dev -w @atendente/painel",
+    "e2e": "npm run e2e -w @atendente/painel"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.40",
