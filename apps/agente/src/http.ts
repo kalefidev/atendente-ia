@@ -19,7 +19,29 @@ const Entrada = z.object({
   texto: z.string().trim().min(1).max(4000),
 });
 
-/** Webhook do atendimento: POST /mensagens {id, canal, contato, texto} → {conversaId, estado, resposta}. */
+export type PedidoConfirmado = { id: number; totalCentavos: number; status: string };
+
+/** Pedido gravado neste turno (resultado de confirmar_pedido sem erro), para o canal avisar e registrar. */
+export function pedidoConfirmado(novas: ModelMessage[]): PedidoConfirmado | null {
+  for (const m of novas) {
+    if (m.role !== 'tool') continue;
+    for (const p of m.content) {
+      if (p.type !== 'tool-result' || p.toolName !== 'confirmar_pedido') continue;
+      // Tool do MCP chega como {content: [{type: 'text', text: '<json do pedido>'}], isError?}.
+      const r = p.output.type === 'json' ? (p.output.value as { isError?: boolean; content?: { text?: string }[] }) : null;
+      if (!r || r.isError) continue;
+      try {
+        const pedido = JSON.parse(r.content?.[0]?.text ?? '');
+        if (typeof pedido?.id === 'number') return { id: pedido.id, totalCentavos: pedido.totalCentavos, status: pedido.status };
+      } catch {
+        // texto que não é o pedido em JSON: ignora
+      }
+    }
+  }
+  return null;
+}
+
+/** Webhook do atendimento: POST /mensagens {id, canal, contato, texto} → {conversaId, estado, resposta, pedido}. */
 export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
   memoria: Memoria;
   responder: Responder;
@@ -55,7 +77,7 @@ export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
       await memoria.mudarEstado(conversa.id, 'aguardando_humano');
       saida.estado = 'aguardando_humano';
     }
-    return c.json({ ...saida, resposta });
+    return c.json({ ...saida, resposta, pedido: pedidoConfirmado(r.novas) });
   });
 
   return app;

@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createCipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import type { Supabase } from './supabase.ts';
 
@@ -14,6 +14,16 @@ export function anonimizarContato(canal: string, contato: string, segredo: strin
     contato_hash: createHmac('sha256', segredo).update(`${canal}:${digitos}`).digest('hex'),
     contato_final: digitos.slice(-4),
   };
+}
+
+const chaveCifra = (segredo: string) => createHash('sha256').update(`contato:${segredo}`).digest();
+
+/** O número só é lido de volta para o atendente responder no WhatsApp; no banco fica cifrado (AES-256-GCM). */
+export function cifrarContato(contato: string, segredo: string) {
+  const iv = randomBytes(12);
+  const cifra = createCipheriv('aes-256-gcm', chaveCifra(segredo), iv);
+  const dados = Buffer.concat([cifra.update(contato, 'utf8'), cifra.final()]);
+  return Buffer.concat([iv, cifra.getAuthTag(), dados]).toString('base64');
 }
 
 /** Linhas do banco → mensagens do modelo. Resposta do agente volta com os passos (tools) quando houver. */
@@ -33,7 +43,7 @@ function ok<T>({ data, error }: { data: T; error: { message: string; code?: stri
 export function criarMemoria(supabase: Supabase, segredo: string) {
   return {
     async abrirConversa(canal: string, contato: string): Promise<Conversa> {
-      const dados = { canal, ...anonimizarContato(canal, contato, segredo) };
+      const dados = { canal, ...anonimizarContato(canal, contato, segredo), contato_cifrado: cifrarContato(contato, segredo) };
       // upsert com ignoreDuplicates não devolve a linha que já existia: busca depois.
       ok(await supabase.from('conversas').upsert(dados, { onConflict: 'canal,contato_hash', ignoreDuplicates: true }));
       return ok(

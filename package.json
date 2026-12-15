@@ -18,7 +18,8 @@
     "chat": "npm run chat -w @atendente/agente",
     "indexar": "npm run indexar -w @atendente/agente",
     "api": "npm run api -w @atendente/agente",
-    "evals": "tsx --env-file-if-exists=.env evals/rodar.ts"
+    "evals": "tsx --env-file-if-exists=.env evals/rodar.ts",
+    "n8n": "docker compose -f n8n/docker-compose.yml --env-file .env up -d"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.40",
