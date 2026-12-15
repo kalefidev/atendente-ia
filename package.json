@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "mcp": "npm run start -w @atendente/mcp-loja",
     "mcp:http": "npm run start:http -w @atendente/mcp-loja",
-    "chat": "npm run chat -w @atendente/agente"
+    "chat": "npm run chat -w @atendente/agente",
+    "indexar": "npm run indexar -w @atendente/agente"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.40",

@@ -1,6 +1,6 @@
 # atendente-ia
 
-Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictícia de velas e aromas. Consulta produtos e pedidos pela API da loja ([loja-pedidos](https://github.com/kalefidev/loja-pedidos)) através de um servidor MCP.
+Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictícia de velas e aromas. Consulta produtos e pedidos pela API da loja ([loja-pedidos](https://github.com/kalefidev/loja-pedidos)) através de um servidor MCP e responde dúvidas de políticas com busca semântica (pgvector) citando a fonte.
 
 > README em construção: o case completo entra no último bloco.
 
@@ -9,6 +9,8 @@ Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictíc
 ```
 packages/mcp-loja/   servidor MCP com as tools da loja (stdio e HTTP streamable)
 apps/agente/         agente que conversa com o cliente e usa as tools
+docs-loja/           políticas fictícias da loja (base do RAG)
+supabase/migrations/ pgvector, tabelas e função de busca
 ```
 
 ## Como rodar
@@ -59,3 +61,14 @@ npm run chat   # conversa no terminal; sobe o servidor MCP por stdio (ou usa MCP
 - Pedido em 2 fases: `criar_pedido_rascunho` só monta o resumo. `confirmar_pedido` fica bloqueado até a última fala do cliente ser um "sim" (`apps/agente/src/guardrails.ts`), mesmo que o modelo tente antes.
 
 Os testes usam um modelo falso e a API mockada, então rodam sem chave e sem a loja no ar.
+
+### Políticas da loja (RAG)
+
+Os 6 documentos de `docs-loja/` (trocas, frete, prazos, pagamento, cuidados com velas, privacidade) são divididos em trechos de até 800 caracteres com 120 de sobreposição, viram embeddings (`gemini-embedding-001`, 768 dimensões) e ficam no Supabase com pgvector.
+
+```bash
+npx supabase db push   # aplica supabase/migrations no projeto (ou supabase start para rodar local)
+npm run indexar        # indexa docs-loja/; arquivo sem mudança (mesmo hash) é pulado
+```
+
+A tool interna `consultar_politicas` busca os trechos mais parecidos com a pergunta (função `match_chunks`, similaridade mínima 0,62, calibrada com perguntas dentro e fora do escopo) e devolve cada um com `[fonte: arquivo.md]`. O agente responde só com base neles e cita a fonte; sem trecho suficiente, responde "Não sei, vou chamar um atendente."

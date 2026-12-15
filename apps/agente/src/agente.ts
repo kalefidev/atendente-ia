@@ -4,6 +4,15 @@ import { Experimental_StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
 import { fileURLToPath } from 'node:url';
 import { protegerConfirmacao } from './guardrails.ts';
 import { PROMPT } from './prompt.ts';
+import { criarEmbedder } from './provedor.ts';
+import { buscarNoSupabase, criarConsultarPoliticas } from './rag/consultar.ts';
+import { criarSupabase } from './supabase.ts';
+
+/** Tools que rodam no próprio agente (fora do MCP). Sem Supabase no .env, o RAG fica de fora. */
+export function ferramentasInternas(env = process.env): ToolSet {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return {};
+  return { consultar_politicas: criarConsultarPoliticas(buscarNoSupabase(criarSupabase(env), criarEmbedder(env))) };
+}
 
 export const MAX_PASSOS = 6;
 
