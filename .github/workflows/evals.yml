@@ -1,0 +1,36 @@
+# Só manual: cada execução gasta cota do provedor do modelo.
+name: Evals
+on:
+  workflow_dispatch:
+    inputs:
+      modelo:
+        description: Modelo do agente e do juiz (vazio = padrão do provedor)
+        required: false
+        default: ''
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run evals
+        env:
+          LOJA_API_URL: https://loja-pedidos-opal.vercel.app/api
+          LOJA_API_TOKEN: ${{ secrets.LOJA_API_TOKEN }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          LLM_MODEL: ${{ inputs.modelo }}
+          EVALS_PAUSA_MS: 1500
+      - name: Relatório no resumo da execução
+        if: always() && hashFiles('evals/relatorio.md') != ''
+        run: cat evals/relatorio.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always() && hashFiles('evals/relatorio.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-evals
+          path: evals/relatorio.md

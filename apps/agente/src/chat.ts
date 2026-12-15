@@ -1,10 +1,12 @@
 import { createInterface } from 'node:readline/promises';
 import type { ModelMessage } from 'ai';
-import { conectarMcp, criarAgente } from './agente.ts';
+import { conectarMcp, criarAgente, ferramentasInternas } from './agente.ts';
 import { criarModelo } from './provedor.ts';
 
 const mcp = await conectarMcp();
-const responder = criarAgente({ model: criarModelo(), tools: await mcp.tools() });
+const internas = ferramentasInternas();
+if (!internas.consultar_politicas) console.warn('[aviso] sem SUPABASE_* no .env: perguntas de política ficam sem RAG');
+const responder = criarAgente({ model: criarModelo(), tools: { ...(await mcp.tools()), ...internas } });
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 let historico: ModelMessage[] = [];
 

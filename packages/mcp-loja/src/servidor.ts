@@ -4,8 +4,9 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { chamarApi, ErroLoja, type ConfigLoja } from './api.ts';
 
-type Produto = { id: string | number; nome: string; preco: number; estoque?: number };
-type Rascunho = { itens: { produtoId: Produto['id']; qtd: number }[]; resumo: string };
+// Contrato da API do loja-pedidos (P5): preços em centavos, ids numéricos.
+type Produto = { id: number; nome: string; slug: string; precoCentavos: number; estoque: number };
+type Rascunho = { itens: { produtoId: number; qtd: number }[]; resumo: string };
 
 // Rascunhos ficam no processo: confirmar_pedido só aceita um id que veio de criar_pedido_rascunho.
 const rascunhos = new Map<string, Rascunho>();
@@ -30,11 +31,11 @@ export function criarServidor(config: ConfigLoja): McpServer {
   servidor.registerTool(
     'buscar_produtos',
     {
-      description: 'Busca produtos do catálogo da loja por texto. Preços em centavos.',
+      description: 'Busca produtos do catálogo da loja por texto (nome e descrição). Preços em centavos (precoCentavos).',
       inputSchema: {
-        busca: z.string().optional().describe('Texto a procurar, ex.: "lavanda"'),
+        busca: z.string().max(100).optional().describe('Texto a procurar, ex.: "lavanda"'),
         pagina: z.number().int().min(1).optional(),
-        ordem: z.enum(['nome', 'preco', '-preco']).optional(),
+        ordem: z.enum(['nome', 'preco', '-preco', 'recentes']).optional(),
       },
       annotations: { readOnlyHint: true },
     },
@@ -61,11 +62,11 @@ export function criarServidor(config: ConfigLoja): McpServer {
   servidor.registerTool(
     'status_pedido',
     {
-      description: 'Consulta o status de um pedido pelo número.',
-      inputSchema: { pedidoId: z.string().min(1) },
+      description: 'Consulta o status de um pedido pelo número (ex.: 7). Valores em centavos.',
+      inputSchema: { pedidoId: z.number().int().positive() },
       annotations: { readOnlyHint: true },
     },
-    ({ pedidoId }) => seguro(async () => json(await api(`/pedidos/${encodeURIComponent(pedidoId)}`))),
+    ({ pedidoId }) => seguro(async () => json(await api(`/pedidos/${pedidoId}`))),
   );
 
   servidor.registerTool(
@@ -85,11 +86,13 @@ export function criarServidor(config: ConfigLoja): McpServer {
         let total = 0;
         for (const { slug, qtd } of itens) {
           const p = (await api(`/produtos/${encodeURIComponent(slug)}`)) as Produto;
-          if (p.estoque !== undefined && p.estoque < qtd)
-            throw new ErroLoja(`Só temos ${p.estoque} unidade(s) de ${p.nome}.`);
-          rascunho.itens.push({ produtoId: p.id, qtd });
-          total += p.preco * qtd;
-          linhas.push(`- ${qtd}x ${p.nome} (${reais(p.preco)} cada)`);
+          if (p.estoque < qtd) throw new ErroLoja(`Só temos ${p.estoque} unidade(s) de ${p.nome}.`);
+          // A API recusa o mesmo produto repetido: soma na linha que já existe.
+          const repetido = rascunho.itens.find((i) => i.produtoId === p.id);
+          if (repetido) repetido.qtd += qtd;
+          else rascunho.itens.push({ produtoId: p.id, qtd });
+          total += p.precoCentavos * qtd;
+          linhas.push(`- ${qtd}x ${p.nome} (${reais(p.precoCentavos)} cada)`);
         }
         rascunho.resumo = `${linhas.join('\n')}\nTotal: ${reais(total)}`;
         const rascunhoId = randomUUID();

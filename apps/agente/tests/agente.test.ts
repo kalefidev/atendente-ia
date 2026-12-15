@@ -10,7 +10,7 @@ import { conectarMcp, criarAgente } from '../src/agente.ts';
 import { clienteConfirmou } from '../src/guardrails.ts';
 
 const API = 'http://loja.teste';
-const lavanda = { id: 'p1', slug: 'vela-lavanda', nome: 'Vela de Lavanda', preco: 4990, estoque: 3 };
+const lavanda = { id: 1, slug: 'vela-lavanda', nome: 'Vela de Lavanda', precoCentavos: 4990, estoque: 3 };
 let pedidosGravados: unknown[] = [];
 
 const msw = setupServer(
@@ -18,7 +18,7 @@ const msw = setupServer(
   http.get(`${API}/produtos/:slug`, () => HttpResponse.json(lavanda)),
   http.post(`${API}/pedidos`, async ({ request }) => {
     pedidosGravados.push(await request.json());
-    return HttpResponse.json({ id: 'ped-42', status: 'pendente' }, { status: 201 });
+    return HttpResponse.json({ id: 42, status: 'pendente' }, { status: 201 });
   }),
 );
 beforeAll(() => msw.listen({ onUnhandledFrame: 'error' }));
@@ -71,6 +71,9 @@ describe('agente', () => {
     const r = await (await agenteCom(model))([usuario('tem vela de lavanda?')]);
     expect(r.texto).toBe('Temos sim: Vela de Lavanda, R$ 49,90.');
     expect(model.doGenerateCalls).toHaveLength(2);
+    expect(r.tools).toEqual(['buscar_produtos']);
+    // só o turno novo (chamada, resultado, resposta) vai para a memória
+    expect(r.novas.map((m) => m.role)).toEqual(['assistant', 'tool', 'assistant']);
   });
 
   it('não confirma pedido sem "sim" e confirma depois do "sim"', async () => {
@@ -95,7 +98,7 @@ describe('agente', () => {
 
     r = await responder([...r.mensagens, usuario('sim')]);
     expect(r.texto).toBe('Pedido ped-42 confirmado!');
-    expect(pedidosGravados).toEqual([{ itens: [{ produtoId: 'p1', qtd: 2 }] }]);
+    expect(pedidosGravados).toEqual([{ itens: [{ produtoId: 1, qtd: 2 }] }]);
   });
 
   it('para no limite de passos', async () => {
