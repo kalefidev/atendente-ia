@@ -7,7 +7,8 @@ export type Trecho = { arquivo: string; conteudo: string; similaridade: number }
 export type Buscar = (pergunta: string) => Promise<Trecho[]>;
 
 export const SEM_CONTEXTO =
-  'Nenhum trecho das políticas responde a isso. Não invente: diga ao cliente "Não sei, vou chamar um atendente."';
+  'Nenhum trecho das políticas responde a isso. Não invente: diga ao cliente "Não sei, vou chamar um atendente." ' +
+  'e chame chamar_atendente.';
 
 /** Junta os trechos com a fonte de cada um, no formato que o modelo deve citar. */
 export function montarContexto(trechos: Trecho[]): string {

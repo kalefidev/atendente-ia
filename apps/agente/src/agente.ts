@@ -1,17 +1,29 @@
-import { generateText, stepCountIs, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
+import { generateText, stepCountIs, tool, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
 import { createMCPClient, type MCPTransport } from '@ai-sdk/mcp';
 import { Experimental_StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import { protegerConfirmacao } from './guardrails.ts';
 import { PROMPT } from './prompt.ts';
 import { criarEmbedder } from './provedor.ts';
 import { buscarNoSupabase, criarConsultarPoliticas } from './rag/consultar.ts';
 import { criarSupabase } from './supabase.ts';
 
+/** Quem decide o estado é o webhook: ao ver esta tool chamada, marca a conversa como aguardando_humano. */
+export const chamarAtendente = tool({
+  description:
+    'Passa a conversa para um atendente humano. Use quando não souber responder, quando as políticas não ' +
+    'cobrirem a dúvida, quando uma tool falhar sem saída ou quando o cliente pedir para falar com uma pessoa.',
+  inputSchema: z.object({ motivo: z.string().describe('Resumo curto do motivo') }),
+  execute: async () => 'Atendente chamado. Avise o cliente que uma pessoa da equipe vai continuar a conversa por aqui.',
+});
+
 /** Tools que rodam no próprio agente (fora do MCP). Sem Supabase no .env, o RAG fica de fora. */
 export function ferramentasInternas(env = process.env): ToolSet {
-  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return {};
-  return { consultar_politicas: criarConsultarPoliticas(buscarNoSupabase(criarSupabase(env), criarEmbedder(env))) };
+  const tools: ToolSet = { chamar_atendente: chamarAtendente };
+  if (env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY)
+    tools.consultar_politicas = criarConsultarPoliticas(buscarNoSupabase(criarSupabase(env), criarEmbedder(env)));
+  return tools;
 }
 
 export const MAX_PASSOS = 6;
@@ -39,6 +51,12 @@ export function criarAgente({ model, tools }: { model: LanguageModel; tools: Too
       tools: protegerConfirmacao(tools, historico),
       stopWhen: stepCountIs(MAX_PASSOS),
     });
-    return { texto: r.text, mensagens: [...historico, ...r.response.messages] };
+    return {
+      texto: r.text,
+      mensagens: [...historico, ...r.responseMessages],
+      /** Só o que este turno produziu (chamadas de tool, resultados e a resposta): vai para a memória. */
+      novas: r.responseMessages,
+      tools: r.steps.flatMap((s) => s.toolCalls.map((t) => t.toolName)),
+    };
   };
 }

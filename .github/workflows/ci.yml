@@ -15,4 +15,14 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      # Postgres + PostgREST locais com as migrations, para os testes de integração do webhook.
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - run: supabase start -x realtime,storage-api,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor,postgres-meta
+      - name: Variáveis do Supabase local
+        run: |
+          supabase status -o json > "$RUNNER_TEMP/supabase.json"
+          echo "SUPABASE_TESTE_URL=$(jq -r .API_URL "$RUNNER_TEMP/supabase.json")" >> "$GITHUB_ENV"
+          echo "SUPABASE_TESTE_KEY=$(jq -r .SERVICE_ROLE_KEY "$RUNNER_TEMP/supabase.json")" >> "$GITHUB_ENV"
       - run: npm test

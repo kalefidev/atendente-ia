@@ -4,16 +4,19 @@
   "type": "module",
   "scripts": {
     "chat": "tsx --env-file-if-exists=../../.env src/chat.ts",
-    "indexar": "tsx --env-file-if-exists=../../.env src/rag/indexar.ts"
+    "indexar": "tsx --env-file-if-exists=../../.env src/rag/indexar.ts",
+    "api": "tsx --env-file-if-exists=../../.env src/http.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.120",
     "@ai-sdk/google": "^4.0.139",
     "@ai-sdk/mcp": "^2.0.115",
     "@atendente/mcp-loja": "*",
+    "@hono/node-server": "^2.1.13",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@supabase/supabase-js": "^2.120.0",
     "ai": "^7.1.5",
+    "hono": "^4.13.27",
     "zod": "^4.6.7"
   }
 }

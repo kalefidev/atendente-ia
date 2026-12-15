@@ -71,6 +71,9 @@ describe('agente', () => {
     const r = await (await agenteCom(model))([usuario('tem vela de lavanda?')]);
     expect(r.texto).toBe('Temos sim: Vela de Lavanda, R$ 49,90.');
     expect(model.doGenerateCalls).toHaveLength(2);
+    expect(r.tools).toEqual(['buscar_produtos']);
+    // só o turno novo (chamada, resultado, resposta) vai para a memória
+    expect(r.novas.map((m) => m.role)).toEqual(['assistant', 'tool', 'assistant']);
   });
 
   it('não confirma pedido sem "sim" e confirma depois do "sim"', async () => {

@@ -72,3 +72,26 @@ npm run indexar        # indexa docs-loja/; arquivo sem mudança (mesmo hash) é
 ```
 
 A tool interna `consultar_politicas` busca os trechos mais parecidos com a pergunta (função `match_chunks`, similaridade mínima 0,62, calibrada com perguntas dentro e fora do escopo) e devolve cada um com `[fonte: arquivo.md]`. O agente responde só com base neles e cita a fonte; sem trecho suficiente, responde "Não sei, vou chamar um atendente."
+
+### Webhook e memória
+
+```bash
+npm run api   # http://localhost:3000, exige "Authorization: Bearer $WEBHOOK_TOKEN"
+```
+
+`POST /mensagens` recebe `{ "id": "<id da mensagem no canal>", "canal": "whatsapp", "contato": "+55...", "texto": "..." }` e devolve `{ conversaId, estado, resposta }`.
+
+- **Memória:** uma conversa por canal + contato (tabelas `conversas` e `mensagens`). O agente recebe as últimas 20 mensagens, incluindo as chamadas de tool dos turnos anteriores (assim o "sim" seguinte ainda acha o rascunho do pedido).
+- **Idempotência:** o mesmo `id` entregue de novo volta com `duplicada: true` e não chama o modelo (garantido por `unique` no banco, vale também para entregas simultâneas).
+- **Humano no circuito:** quando o agente chama a tool `chamar_atendente` (não sabe, falta política, cliente pediu pessoa) ou o modelo falha, a conversa vai para `aguardando_humano`. Com `aguardando_humano` ou `humano`, o agente não responde (`resposta: null`).
+- **Dado pessoal mínimo:** o telefone não é guardado; fica só o HMAC (`CONTATO_SEGREDO`) e os 4 últimos dígitos.
+
+Testes de integração do webhook rodam contra o Supabase local (no CI também):
+
+```bash
+npx supabase start
+# PowerShell: $s = npx supabase status -o json | ConvertFrom-Json; $env:SUPABASE_TESTE_URL=$s.API_URL; $env:SUPABASE_TESTE_KEY=$s.SERVICE_ROLE_KEY
+npm test
+```
+
+Sem essas variáveis, os testes de integração são pulados e o resto roda normalmente.
