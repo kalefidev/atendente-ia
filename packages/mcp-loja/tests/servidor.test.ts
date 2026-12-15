@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { criarServidor, criarServidorHttp } from '../src/index.ts';
 
 const API = 'http://loja.teste';
-const lavanda = { id: 'p1', slug: 'vela-lavanda', nome: 'Vela de Lavanda', preco: 4990, estoque: 3 };
+const lavanda = { id: 1, slug: 'vela-lavanda', nome: 'Vela de Lavanda', precoCentavos: 4990, estoque: 3 };
 let pedidoRecebido: unknown;
 
 const msw = setupServer(
@@ -19,12 +19,12 @@ const msw = setupServer(
   http.get(`${API}/produtos/:slug`, ({ params }) =>
     params.slug === lavanda.slug
       ? HttpResponse.json(lavanda)
-      : HttpResponse.json({ erro: { codigo: 'NAO_ENCONTRADO', mensagem: 'Produto não encontrado' } }, { status: 404 }),
+      : HttpResponse.json({ erro: { codigo: 'PRODUTO_NAO_ENCONTRADO', mensagem: 'Produto não encontrado' } }, { status: 404 }),
   ),
-  http.get(`${API}/pedidos/:id`, ({ params }) => HttpResponse.json({ id: params.id, status: 'enviado' })),
+  http.get(`${API}/pedidos/:id`, ({ params }) => HttpResponse.json({ id: Number(params.id), status: 'enviado' })),
   http.post(`${API}/pedidos`, async ({ request }) => {
     pedidoRecebido = await request.json();
-    return HttpResponse.json({ id: 'ped-42', status: 'pendente' }, { status: 201 });
+    return HttpResponse.json({ id: 42, status: 'pendente', totalCentavos: 9980 }, { status: 201 });
   }),
 );
 
@@ -70,8 +70,8 @@ describe('servidor MCP da loja', () => {
   });
 
   it('status_pedido consulta o pedido', async () => {
-    const r = await (await conectar()).callTool({ name: 'status_pedido', arguments: { pedidoId: '7' } });
-    expect(JSON.parse(textoDe(r)).status).toBe('enviado');
+    const r = await (await conectar()).callTool({ name: 'status_pedido', arguments: { pedidoId: 7 } });
+    expect(JSON.parse(textoDe(r))).toEqual({ id: 7, status: 'enviado' });
   });
 
   it('timeout da API vira mensagem para o modelo', async () => {
@@ -93,11 +93,23 @@ describe('servidor MCP da loja', () => {
 
     const rascunhoId = textoDe(r).match(/Rascunho (\S+)/)![1];
     const c = await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId } });
-    expect(JSON.parse(textoDe(c)).id).toBe('ped-42');
-    expect(pedidoRecebido).toEqual({ itens: [{ produtoId: 'p1', qtd: 2 }] });
+    expect(JSON.parse(textoDe(c)).id).toBe(42);
+    expect(pedidoRecebido).toEqual({ itens: [{ produtoId: 1, qtd: 2 }] });
 
     const deNovo = await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId } });
     expect(deNovo.isError).toBe(true);
+  });
+
+  it('rascunho soma o mesmo produto repetido (a API recusa repetição)', async () => {
+    pedidoRecebido = undefined;
+    const cliente = await conectar();
+    const r = await cliente.callTool({
+      name: 'criar_pedido_rascunho',
+      arguments: { itens: [{ slug: 'vela-lavanda', qtd: 1 }, { slug: 'vela-lavanda', qtd: 1 }] },
+    });
+    const rascunhoId = textoDe(r).match(/Rascunho (\S+)/)![1];
+    await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId } });
+    expect(pedidoRecebido).toEqual({ itens: [{ produtoId: 1, qtd: 2 }] });
   });
 
   it('rascunho recusa quantidade acima do estoque', async () => {

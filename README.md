@@ -25,9 +25,9 @@ npm test
 
 | Tool | O que faz |
 |---|---|
-| `buscar_produtos` | busca no catálogo (`busca`, `pagina`, `ordem`) |
+| `buscar_produtos` | busca no catálogo (`busca`, `pagina`, `ordem`: nome, preco, -preco, recentes) |
 | `ver_produto` | detalhes de um produto pelo slug |
-| `status_pedido` | status de um pedido |
+| `status_pedido` | status de um pedido pelo número (exige `LOJA_API_TOKEN`) |
 | `criar_pedido_rascunho` | monta um resumo com total; **não grava nada** |
 | `confirmar_pedido` | grava o pedido de um rascunho já confirmado pelo cliente |
 
