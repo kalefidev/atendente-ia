@@ -12,3 +12,6 @@ CLAUDE.md
 AGENTS.md
 GEMINI.md
 .claude/
+.next/
+next-env.d.ts
+*.tsbuildinfo

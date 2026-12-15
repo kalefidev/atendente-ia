@@ -8,7 +8,9 @@ Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictíc
 
 ```
 packages/mcp-loja/   servidor MCP com as tools da loja (stdio e HTTP streamable)
-apps/agente/         agente que conversa com o cliente e usa as tools
+apps/agente/         agente que conversa com o cliente e usa as tools (+ webhook POST /mensagens)
+apps/painel/         painel Next.js: conversas, assumir/devolver, evals e simulador
+n8n/                 docker compose (n8n + Evolution API) e workflows exportados
 docs-loja/           políticas fictícias da loja (base do RAG)
 evals/               casos de avaliação do agente, checagens e relatório
 supabase/migrations/ pgvector, tabelas e função de busca
@@ -124,6 +126,30 @@ curl -X POST http://localhost:8080/instance/create -H "apikey: $EVOLUTION_API_KE
 ```
 
 A Evolution não guarda mensagens nem contatos (`DATABASE_SAVE_DATA_*=false`); o número do cliente fica no Supabase só como HMAC + 4 últimos dígitos, e cifrado (AES-256-GCM) para o atendente conseguir responder.
+
+### Painel de atendimento (Next.js)
+
+```bash
+npm run api      # o simulador usa a API do agente
+npm run painel   # http://localhost:3001
+```
+
+Next.js (App Router) com Supabase Auth (e-mail e senha). As variáveis vêm do `.env` da raiz.
+
+| Página | O que tem |
+|---|---|
+| `/conversas` | lista com filtro por estado (com o agente, aguardando humano, com atendente); atualiza sozinha |
+| `/conversas/[id]` | histórico; **assumir** (o agente para de responder), responder como atendente (no WhatsApp, sai pelo workflow 4 do n8n) e **devolver** ao agente |
+| `/evals` | última execução de `npm run evals`: placar e os casos que falharam |
+| `/simulador` | chat no navegador pelo mesmo `POST /mensagens` do WhatsApp (canal `simulador`): dá para testar sem número de WhatsApp |
+
+**Acesso:** o painel lê as tabelas com a sessão do usuário, então quem decide o que aparece é o RLS. Só entra quem tem `papel: "atendente"` no `app_metadata` (campo que só o admin muda). Sem esse papel, ou sem login, as consultas voltam vazias. Pelo painel dá para mudar só `estado` e `atualizada_em` da conversa e gravar mensagens com autor `humano`.
+
+Criar um atendente: crie o usuário em Authentication → Users no Supabase e rode no SQL Editor:
+
+```sql
+update auth.users set raw_app_meta_data = raw_app_meta_data || '{"papel": "atendente"}' where email = 'voce@exemplo.com';
+```
 
 ### Evals
 
