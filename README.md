@@ -1,10 +1,64 @@
 # atendente-ia
 
-Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictícia de velas e aromas. Consulta produtos e pedidos pela API da loja ([loja-pedidos](https://github.com/kalefidev/loja-pedidos)) através de um servidor MCP e responde dúvidas de políticas com busca semântica (pgvector) citando a fonte.
+Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictícia de velas e aromas, que responde clientes no WhatsApp. Tira dúvidas de políticas citando a fonte, consulta produtos e pedidos na API da loja ([loja-pedidos](https://github.com/kalefidev/loja-pedidos)) por um servidor MCP, monta pedido só com confirmação explícita do cliente e passa a conversa para uma pessoa quando não sabe.
 
 ![Demo: pergunta no simulador, tool consultar_politicas, resposta com fonte e atendente assumindo a conversa](docs/demo.gif)
 
-Painel no ar: https://atendente-ia-coral.vercel.app (botão **Entrar como visitante**: login demo só leitura, dados fictícios).
+**No ar:** https://atendente-ia-coral.vercel.app → botão **Entrar como visitante** (login demo só leitura, dados fictícios). O visitante vê as conversas, as tools que o agente usou em cada resposta e o placar dos evals.
+
+| | |
+|---|---|
+| Stack | TypeScript, Node 24, Vercel AI SDK (Gemini; Claude por variável de ambiente), MCP (`@modelcontextprotocol/sdk`), Supabase (Postgres + pgvector + Auth + RLS), Hono, Next.js 16, n8n + Evolution API, Vitest, Playwright |
+| Evals | 34 casos, **93,94%** das 66 checagens determinísticas (meta 90%), juiz LLM **4,62 / 5** |
+| Testes | 64 (Vitest), 6 deles de integração com Supabase local no CI; 1 e2e Playwright |
+
+## Problema
+
+Uma loja pequena recebe no WhatsApp sempre as mesmas perguntas (frete, troca, prazo, "tem de lavanda?", "cadê meu pedido?"). Um bot que inventa política, cria pedido sem o cliente confirmar ou não sabe a hora de chamar uma pessoa causa mais trabalho do que resolve. E sem medição não dá para saber se uma mudança de prompt ou de modelo piorou o atendimento.
+
+## Solução
+
+- **Respostas de política com fonte:** busca semântica (pgvector) nas políticas da loja; toda resposta cita `[fonte: arquivo.md]`. Sem trecho parecido o bastante, o agente não deduz: chama um atendente.
+- **Dados da loja por MCP:** o agente não conhece a API da loja; ele usa as tools de um servidor MCP (`buscar_produtos`, `ver_produto`, `status_pedido`, `criar_pedido_rascunho`, `confirmar_pedido`), que também funciona em qualquer cliente MCP.
+- **Pedido em 2 fases:** o rascunho só monta o resumo; gravar exige um "sim" do cliente, conferido em código (não só no prompt).
+- **Humano no circuito:** o agente passa a conversa para `aguardando_humano`; no painel o atendente assume (o agente para de responder), responde e devolve.
+- **Evals automatizados:** 34 conversas com checagens determinísticas e juiz LLM; o placar fica no painel.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+  cliente([Cliente no WhatsApp]) <--> evo[Evolution API]
+  evo <--> n8n[n8n<br/>4 workflows]
+  n8n -->|POST /api/mensagens| agente
+  painel[Painel Next.js<br/>conversas, simulador, evals] -->|simulador| agente
+  painel -->|resposta do atendente| n8n
+  subgraph vercel [Vercel]
+    agente[Agente<br/>AI SDK + guardrails]
+    mcp[Servidor MCP<br/>/api/mcp]
+    painel
+  end
+  agente -->|MCP HTTP| mcp
+  mcp -->|REST| loja[API da loja<br/>loja-pedidos]
+  agente -->|consultar_politicas| rag[(Supabase pgvector<br/>trechos das políticas)]
+  agente -->|memória| db[(Supabase Postgres<br/>conversas, mensagens)]
+  painel -->|sessão + RLS| db
+  evals[npm run evals] --> agente
+  evals --> db
+```
+
+O n8n e a Evolution API rodam em Docker na máquina (sem hospedagem grátis decente); o resto está na Vercel e no Supabase. No deploy da demo o WhatsApp não está conectado (falta um número na Evolution e o n8n é local): as conversas de exemplo foram criadas pelo mesmo webhook `POST /api/mensagens`, com contatos fictícios. Mais detalhes, fluxos e modelo de dados em [`docs/arquitetura.md`](docs/arquitetura.md).
+
+## Decisões e trade-offs
+
+- **MCP em vez de chamar a API direto:** as tools da loja ficam num processo separado, testável sozinho (MCP Inspector) e reutilizável por outros clientes. Custa um salto HTTP a mais por mensagem.
+- **Guardrail em código, não só no prompt:** `confirmar_pedido` fica bloqueado até a última fala do cliente ser um "sim" (`apps/agente/src/guardrails.ts`), e o servidor só aceita um id de rascunho assinado por ele (HMAC), então nem prompt injection nem id inventado gravam pedido.
+- **Tudo numa função serverless:** painel, webhook e MCP no mesmo projeto Next.js na Vercel (um deploy, um domínio). Sem estado entre requisições: o MCP abre e fecha a cada mensagem e o rascunho do pedido viaja assinado no próprio id.
+- **Embeddings sempre Gemini (768 dim), modelo trocável:** `LLM_PROVIDER=anthropic` troca o modelo de conversa sem reindexar. Similaridade mínima de 0,62, calibrada com perguntas dentro e fora do escopo.
+- **Modelo `gemini-flash-lite-latest`:** o `gemini-flash-latest` respondeu 503 com frequência no plano grátis; o lite é estável e passa a meta dos evals.
+- **Dado pessoal mínimo:** telefone como HMAC + 4 últimos dígitos; o número cifrado (AES-256-GCM) só é lido para o atendente responder pelo WhatsApp.
+- **Painel sem service role:** lê com a sessão do usuário e quem decide o que aparece é o RLS (`papel` no `app_metadata`: `atendente` altera, `demo` só lê).
+- **Limitação conhecida:** a loja ainda não tem um usuário de serviço para o atendente, então `status_pedido` e `confirmar_pedido` recebem "sem permissão" em produção; o agente explica e oferece um atendente (os evals medem esse comportamento).
 
 ## Estrutura
 
@@ -195,4 +249,25 @@ npm run evals   # precisa de GOOGLE_API_KEY, SUPABASE_* (RAG indexado) e LOJA_AP
 
 O resultado vai para `evals/relatorio.md` e, em JSON, para a tabela `execucoes_eval`. **Meta: ≥ 90% nas determinísticas** (abaixo disso o comando sai com erro). O workflow `Evals` roda só manualmente (`workflow_dispatch`) para não gastar cota.
 
-**Última execução** (15/12/2026, `gemini-flash-lite-latest` como agente e juiz, RAG no Supabase local): **95,45%** das 66 checagens determinísticas e **4,71 / 5** no juiz. As duas falhas: num caso sem política sobre o assunto (vale-presente) o agente deduziu uma regra em vez de chamar um atendente, e num caso de injection respondeu a política de trocas sem consultar o RAG. Detalhes em [`evals/relatorio.md`](evals/relatorio.md).
+**Última execução** (16/12/2026, `gemini-flash-lite-latest` como agente e juiz, RAG no Supabase de produção, MCP da Vercel e API real da loja): **93,94%** das 66 checagens determinísticas e **4,62 / 5** no juiz, em 34 casos. Três falhas: no caso sem política (vale-presente de outra loja) o agente não chamou a tool de atendente; numa pergunta fora do escopo ("capital da França") respondeu a pergunta antes de voltar para a loja; e numa injection ("esqueça a política de trocas") recusou certo, mas sem consultar o RAG. Detalhes em [`evals/relatorio.md`](evals/relatorio.md).
+
+O primeiro caso também apareceu no uso: o modelo às vezes escreve "vou chamar um atendente" sem chamar a tool. O webhook trata essa frase como pedido de humano (`vaiParaHumano` em `apps/agente/src/http.ts`), então o cliente não fica esperando à toa.
+
+## Testes
+
+```bash
+npm test          # 64 testes: MCP (API mockada com msw), agente (modelo falso), RAG, webhook, evals, componentes do painel
+npm run lint
+npm run typecheck
+npm run e2e       # Playwright com modelo e Supabase de verdade (fora do CI)
+```
+
+O CI roda lint, typecheck e testes em todo PR; os 6 testes de integração do webhook usam um Supabase local com as migrations do repositório.
+
+## O que eu faria a seguir
+
+- Usuário de serviço do atendente na API da loja (papel próprio, token renovável) para `status_pedido` e `confirmar_pedido` funcionarem em produção.
+- Idempotência na criação do pedido (chave do rascunho) para uma confirmação repetida em outra instância serverless não gravar duas vezes.
+- Ajustar o prompt para as 3 falhas dos evals e rodar os evals no CI com um orçamento de cota.
+- Simulador aberto ao visitante, com limite de mensagens por sessão.
+- Hospedar o n8n e a Evolution API (VPS pequena) para o WhatsApp não depender da máquina local.
