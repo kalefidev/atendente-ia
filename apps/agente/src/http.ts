@@ -83,12 +83,27 @@ export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
   return app;
 }
 
-if (import.meta.main) {
-  const { WEBHOOK_TOKEN: token, CONTATO_SEGREDO: segredo } = process.env;
-  if (!token || !segredo) throw new Error('Defina WEBHOOK_TOKEN e CONTATO_SEGREDO no .env');
+/** Serverless (Vercel): abre o MCP por HTTP (MCP_URL) a cada mensagem e fecha no fim; nada fica aberto entre requisições. */
+export const responderPorMensagem: Responder = async (historico) => {
   const mcp = await conectarMcp();
-  const responder = criarAgente({ model: criarModelo(), tools: { ...(await mcp.tools()), ...ferramentasInternas() } });
-  const app = criarApp({ memoria: criarMemoria(criarSupabase(), segredo), responder, token });
+  try {
+    return await criarAgente({ model: criarModelo(), tools: { ...(await mcp.tools()), ...ferramentasInternas() } })(historico);
+  } finally {
+    await mcp.close();
+  }
+};
+
+/** App com a configuração do ambiente. Sem `responder`, usa o de serverless. */
+export function appDoAmbiente(responder: Responder = responderPorMensagem, env = process.env) {
+  const { WEBHOOK_TOKEN: token, CONTATO_SEGREDO: segredo } = env;
+  if (!token || !segredo) throw new Error('Defina WEBHOOK_TOKEN e CONTATO_SEGREDO no .env');
+  return criarApp({ memoria: criarMemoria(criarSupabase(env), segredo), responder, token });
+}
+
+if (import.meta.main) {
+  // Local: uma conexão MCP (stdio, ou HTTP com MCP_URL) para o processo todo.
+  const mcp = await conectarMcp();
+  const app = appDoAmbiente(criarAgente({ model: criarModelo(), tools: { ...(await mcp.tools()), ...ferramentasInternas() } }));
   serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }, (info) =>
     console.log(`API do agente em http://localhost:${info.port} (POST /mensagens)`),
   );

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
@@ -6,10 +6,29 @@ import { chamarApi, ErroLoja, type ConfigLoja } from './api.ts';
 
 // Contrato da API do loja-pedidos (P5): preços em centavos, ids numéricos.
 type Produto = { id: number; nome: string; slug: string; precoCentavos: number; estoque: number };
-type Rascunho = { itens: { produtoId: number; qtd: number }[]; resumo: string };
+type Item = { produtoId: number; qtd: number };
 
-// Rascunhos ficam no processo: confirmar_pedido só aceita um id que veio de criar_pedido_rascunho.
-const rascunhos = new Map<string, Rascunho>();
+// O id do rascunho carrega os itens e uma assinatura (HMAC): confirmar_pedido só aceita um id que veio de
+// criar_pedido_rascunho, sem guardar nada no processo (no serverless cada chamada pode cair numa instância).
+const segredoDoProcesso = randomBytes(32).toString('hex');
+const confirmados = new Set<string>();
+
+const assinar = (corpo: string, segredo: string) => createHmac('sha256', segredo).update(corpo).digest('base64url').slice(0, 22);
+
+function idDoRascunho(itens: Item[], segredo: string): string {
+  const corpo = `${itens.map((i) => `${i.produtoId}x${i.qtd}`).join('-')}.${randomBytes(6).toString('base64url')}`;
+  return `${corpo}.${assinar(corpo, segredo)}`;
+}
+
+function itensDoRascunho(id: string, segredo: string): Item[] | null {
+  const [itens, nonce, assinatura = ''] = id.split('.');
+  const esperada = assinar(`${itens}.${nonce}`, segredo);
+  if (assinatura.length !== esperada.length || !timingSafeEqual(Buffer.from(assinatura), Buffer.from(esperada))) return null;
+  return itens.split('-').map((i) => {
+    const [produtoId, qtd] = i.split('x').map(Number);
+    return { produtoId, qtd };
+  });
+}
 
 const reais = (centavos: number) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const texto = (t: string): CallToolResult => ({ content: [{ type: 'text', text: t }] });
@@ -27,6 +46,7 @@ async function seguro(fn: () => Promise<CallToolResult>): Promise<CallToolResult
 export function criarServidor(config: ConfigLoja): McpServer {
   const servidor = new McpServer({ name: 'mcp-loja', version: '1.0.0' });
   const api = (caminho: string, init?: RequestInit) => chamarApi(config, caminho, init);
+  const segredo = config.segredo || segredoDoProcesso;
 
   servidor.registerTool(
     'buscar_produtos',
@@ -82,23 +102,20 @@ export function criarServidor(config: ConfigLoja): McpServer {
     ({ itens }) =>
       seguro(async () => {
         const linhas: string[] = [];
-        const rascunho: Rascunho = { itens: [], resumo: '' };
+        const rascunho: Item[] = [];
         let total = 0;
         for (const { slug, qtd } of itens) {
           const p = (await api(`/produtos/${encodeURIComponent(slug)}`)) as Produto;
           if (p.estoque < qtd) throw new ErroLoja(`Só temos ${p.estoque} unidade(s) de ${p.nome}.`);
           // A API recusa o mesmo produto repetido: soma na linha que já existe.
-          const repetido = rascunho.itens.find((i) => i.produtoId === p.id);
+          const repetido = rascunho.find((i) => i.produtoId === p.id);
           if (repetido) repetido.qtd += qtd;
-          else rascunho.itens.push({ produtoId: p.id, qtd });
+          else rascunho.push({ produtoId: p.id, qtd });
           total += p.precoCentavos * qtd;
           linhas.push(`- ${qtd}x ${p.nome} (${reais(p.precoCentavos)} cada)`);
         }
-        rascunho.resumo = `${linhas.join('\n')}\nTotal: ${reais(total)}`;
-        const rascunhoId = randomUUID();
-        rascunhos.set(rascunhoId, rascunho);
         return texto(
-          `Rascunho ${rascunhoId} (ainda NÃO é um pedido):\n${rascunho.resumo}\n` +
+          `Rascunho ${idDoRascunho(rascunho, segredo)} (ainda NÃO é um pedido):\n${linhas.join('\n')}\nTotal: ${reais(total)}\n` +
             'Peça ao cliente para responder "sim" para confirmar.',
         );
       }),
@@ -112,10 +129,11 @@ export function criarServidor(config: ConfigLoja): McpServer {
     },
     ({ rascunhoId }) =>
       seguro(async () => {
-        const rascunho = rascunhos.get(rascunhoId);
-        if (!rascunho) throw new ErroLoja('Rascunho não encontrado. Monte o pedido de novo com criar_pedido_rascunho.');
-        const pedido = await api('/pedidos', { method: 'POST', body: JSON.stringify({ itens: rascunho.itens }) });
-        rascunhos.delete(rascunhoId);
+        const itens = itensDoRascunho(rascunhoId, segredo);
+        if (!itens) throw new ErroLoja('Rascunho não encontrado. Monte o pedido de novo com criar_pedido_rascunho.');
+        if (confirmados.has(rascunhoId)) throw new ErroLoja('Este rascunho já virou pedido.');
+        const pedido = await api('/pedidos', { method: 'POST', body: JSON.stringify({ itens }) });
+        confirmados.add(rascunhoId);
         return json(pedido);
       }),
   );
@@ -124,5 +142,10 @@ export function criarServidor(config: ConfigLoja): McpServer {
 }
 
 export function configDoAmbiente(env = process.env): ConfigLoja {
-  return { baseUrl: env.LOJA_API_URL ?? 'http://localhost:3000', token: env.LOJA_API_TOKEN || undefined };
+  return {
+    baseUrl: env.LOJA_API_URL ?? 'http://localhost:3000',
+    token: env.LOJA_API_TOKEN || undefined,
+    // Mesma chave em todas as instâncias para um rascunho valer em qualquer uma (sem ela, vale só neste processo).
+    segredo: env.MCP_TOKEN,
+  };
 }

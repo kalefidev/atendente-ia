@@ -60,7 +60,7 @@ async function agenteCom(model: MockLanguageModelV4) {
 }
 
 const usuario = (content: string): ModelMessage => ({ role: 'user', content });
-const idDoRascunho = (prompt: string) => prompt.match(/Rascunho ([0-9a-f-]{36})/)![1];
+const idDoRascunho = (prompt: string) => prompt.match(/Rascunho (\S+)/)![1];
 
 describe('agente', () => {
   it('chama buscar_produtos e responde com o resultado', async () => {

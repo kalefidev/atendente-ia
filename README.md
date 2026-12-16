@@ -158,6 +158,28 @@ Criar um atendente: crie o usuário em Authentication → Users no Supabase e ro
 update auth.users set raw_app_meta_data = raw_app_meta_data || '{"papel": "atendente"}' where email = 'voce@exemplo.com';
 ```
 
+### Deploy (Vercel + Supabase)
+
+O painel, a API do agente e o servidor MCP sobem juntos num projeto Next.js na Vercel (raiz `apps/painel`):
+
+| Endereço | O que é |
+|---|---|
+| https://atendente-ia-coral.vercel.app | painel |
+| `POST /api/mensagens` | webhook do agente (`Authorization: Bearer $WEBHOOK_TOKEN`) |
+| `/api/mcp` | servidor MCP por HTTP streamable (`Authorization: Bearer $MCP_TOKEN`) |
+
+- Funções Node com limite de 120 s (agente) e 30 s (MCP); o plano Hobby permite até 300 s.
+- Em serverless o agente abre o MCP por HTTP (`MCP_URL`) a cada mensagem e fecha no fim. O id do rascunho do pedido carrega os itens e uma assinatura HMAC (chave `MCP_TOKEN`), então `confirmar_pedido` funciona em qualquer instância sem guardar estado e recusa id adulterado.
+- `apps/painel/vercel.json` instala o monorepo inteiro (`npm ci` na raiz), porque o painel importa `@atendente/agente` e `@atendente/mcp-loja`.
+- Supabase: os arquivos de `supabase/migrations` têm as mesmas versões do projeto remoto, então `npx supabase db push` aplica só as novas.
+- O n8n e a Evolution API ficam locais (Docker, seção acima). Para o WhatsApp usar o agente da Vercel, aponte `AGENTE_URL` para `https://<painel>/api`.
+
+```bash
+vercel link --project atendente-ia
+vercel env add GOOGLE_API_KEY production   # e as demais do .env.example; MCP_URL e AGENTE_API_URL apontam para o próprio domínio
+vercel deploy --prod
+```
+
 ### Evals
 
 ```bash
