@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ModelMessage } from 'ai';
 import { createClient } from '@supabase/supabase-js';
-import { criarApp, FALHA, pedidoConfirmado, type Responder } from '../src/http.ts';
+import { criarApp, FALHA, pedidoConfirmado, vaiParaHumano, type Responder } from '../src/http.ts';
 import { anonimizarContato, criarMemoria, paraMensagens } from '../src/memoria.ts';
 
 describe('dados pessoais e histórico', () => {
@@ -49,6 +49,18 @@ describe('dados pessoais e histórico', () => {
 // Integração com Postgres de verdade: `npx supabase start` e as variáveis abaixo (o CI faz isso).
 const url = process.env.SUPABASE_TESTE_URL;
 const chave = process.env.SUPABASE_TESTE_KEY;
+
+describe('quando a conversa vai para humano', () => {
+  it('tool chamar_atendente, falha do modelo ou resposta que promete chamar um atendente', () => {
+    expect(vaiParaHumano('Vou te passar para a equipe.', ['chamar_atendente'])).toBe(true);
+    expect(vaiParaHumano(FALHA, [])).toBe(true);
+    // O modelo às vezes escreve a frase combinada sem chamar a tool: o cliente não pode ficar esperando à toa.
+    expect(vaiParaHumano('Não temos essa informação. Vou chamar um atendente!', ['consultar_politicas'])).toBe(true);
+    expect(vaiParaHumano('Não sei, vou chamar um atendente.', [])).toBe(true);
+    expect(vaiParaHumano('Se preferir, posso chamar um atendente.', [])).toBe(false);
+    expect(vaiParaHumano('O frete é grátis acima de R$ 199 [fonte: frete.md].', ['consultar_politicas'])).toBe(false);
+  });
+});
 
 describe.skipIf(!url || !chave)('POST /mensagens (Supabase local)', () => {
   // O corpo do describe roda mesmo quando ele é pulado: o fallback só evita o erro de URL vazia.

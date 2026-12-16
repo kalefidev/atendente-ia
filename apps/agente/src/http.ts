@@ -19,6 +19,10 @@ const Entrada = z.object({
   texto: z.string().trim().min(1).max(4000),
 });
 
+/** A conversa passa para humano quando o agente chama a tool, quando o modelo falha ou quando a resposta promete chamar alguém. */
+export const vaiParaHumano = (resposta: string, tools: string[]) =>
+  resposta === FALHA || tools.includes('chamar_atendente') || /vou chamar um atendente/i.test(resposta);
+
 export type PedidoConfirmado = { id: number; totalCentavos: number; status: string };
 
 /** Pedido gravado neste turno (resultado de confirmar_pedido sem erro), para o canal avisar e registrar. */
@@ -73,7 +77,7 @@ export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
     }
     const resposta = r.texto.trim() || FALHA;
     await memoria.registrar(conversa.id, 'agente', resposta, { passos: r.novas });
-    if (resposta === FALHA || r.tools.includes('chamar_atendente')) {
+    if (vaiParaHumano(resposta, r.tools)) {
       await memoria.mudarEstado(conversa.id, 'aguardando_humano');
       saida.estado = 'aguardando_humano';
     }
