@@ -42,7 +42,7 @@ afterAll(() => msw.close());
 
 async function conectar(timeoutMs?: number) {
   const [a, b] = InMemoryTransport.createLinkedPair();
-  await criarServidor({ baseUrl: API, timeoutMs }).connect(a);
+  await criarServidor({ baseUrl: API, timeoutMs, segredo: 'teste' }).connect(a);
   const cliente = new Client({ name: 'teste', version: '1.0.0' });
   await cliente.connect(b);
   return cliente;
@@ -109,6 +109,24 @@ describe('servidor MCP da loja', () => {
     });
     const rascunhoId = textoDe(r).match(/Rascunho (\S+)/)![1];
     await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId } });
+    expect(pedidoRecebido).toEqual({ itens: [{ produtoId: 1, qtd: 2 }] });
+  });
+
+  it('rascunho vale em outra instância do servidor (serverless) e não aceita id adulterado', async () => {
+    pedidoRecebido = undefined;
+    const r = await (await conectar()).callTool({
+      name: 'criar_pedido_rascunho',
+      arguments: { itens: [{ slug: 'vela-lavanda', qtd: 2 }] },
+    });
+    const rascunhoId = textoDe(r).match(/Rascunho (\S+)/)![1];
+
+    const outra = await conectar();
+    const adulterado = await outra.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId: rascunhoId.replace('1x2', '1x9') } });
+    expect(adulterado.isError).toBe(true);
+    expect(pedidoRecebido).toBeUndefined();
+
+    const c = await outra.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId } });
+    expect(JSON.parse(textoDe(c)).id).toBe(42);
     expect(pedidoRecebido).toEqual({ itens: [{ produtoId: 1, qtd: 2 }] });
   });
 

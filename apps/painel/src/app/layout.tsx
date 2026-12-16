@@ -16,8 +16,9 @@ export default async function Layout({ children }: { children: ReactNode }) {
           <strong>Ateliê Vela · atendimento</strong>
           {data?.claims && (
             <nav>
+              {data.claims.app_metadata?.papel === 'demo' && <span className="selo">Visitante · só leitura</span>}
               <Link href="/conversas">Conversas</Link>
-              <Link href="/simulador">Simulador</Link>
+              {data.claims.app_metadata?.papel === 'atendente' && <Link href="/simulador">Simulador</Link>}
               <Link href="/evals">Evals</Link>
               <form action={sair}>
                 <button className="secundario">Sair</button>

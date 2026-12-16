@@ -36,6 +36,7 @@ input, textarea { font: inherit; padding: 0.5rem; border: 1px solid var(--borda)
 .fala p { margin: 0.25rem 0 0; white-space: pre-wrap; }
 .fala.cliente { align-self: flex-end; background: var(--cliente); }
 .fala.humano { background: var(--humano); }
+.fala .tools { display: block; margin-top: 0.25rem; font-family: ui-monospace, monospace; font-size: 0.8em; }
 .acoes { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 1.5rem; }
 .acoes .linha { justify-content: flex-start; }
 .simulador form { margin-top: 1rem; }

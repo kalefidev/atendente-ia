@@ -7,5 +7,6 @@ try {
   // sem .env (CI, Vercel)
 }
 
-const config: NextConfig = {};
+// O agente e o MCP (pacotes do monorepo, em TypeScript) rodam como funções em /api.
+const config: NextConfig = { transpilePackages: ['@atendente/agente', '@atendente/mcp-loja'] };
 export default config;

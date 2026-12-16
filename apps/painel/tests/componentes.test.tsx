@@ -6,12 +6,25 @@ import { Historico } from '../src/componentes/Historico';
 import { FiltroEstado, ListaConversas } from '../src/componentes/ListaConversas';
 import { PlacarEvals } from '../src/componentes/PlacarEvals';
 import { Simulador } from '../src/componentes/Simulador';
-import type { ExecucaoEval, Mensagem } from '../src/lib/tipos';
+import { toolsDosPassos, type ExecucaoEval, type Mensagem } from '../src/lib/tipos';
 
 afterEach(cleanup);
 
 const agora = '2026-12-15T15:00:00Z';
 const msg = (id: number, autor: Mensagem['autor'], texto: string): Mensagem => ({ id, autor, texto, criada_em: agora });
+
+describe('toolsDosPassos', () => {
+  it('extrai os nomes das tools chamadas nos passos gravados pelo agente', () => {
+    const passos = [
+      { role: 'assistant', content: [{ type: 'tool-call', toolName: 'buscar_produtos' }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolName: 'buscar_produtos' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'oi' }, { type: 'tool-call', toolName: 'consultar_politicas' }] },
+      { role: 'assistant', content: 'só texto' },
+    ];
+    expect(toolsDosPassos(passos)).toEqual(['buscar_produtos', 'consultar_politicas']);
+    expect(toolsDosPassos(null)).toEqual([]);
+  });
+});
 
 describe('Historico', () => {
   it('mostra quem falou cada mensagem', () => {
@@ -20,6 +33,11 @@ describe('Historico', () => {
     expect(screen.getByText(/^Agente/)).toBeTruthy();
     expect(screen.getByText(/^Atendente/)).toBeTruthy();
     expect(screen.getByText('aqui é a Ana').closest('li')?.className).toContain('humano');
+  });
+
+  it('mostra as tools que o agente usou na resposta', () => {
+    render(<Historico mensagens={[{ ...msg(1, 'agente', 'frete grátis acima de R$ 199'), tools: ['consultar_politicas'] }]} />);
+    expect(screen.getByText(/consultar_politicas/)).toBeTruthy();
   });
 
   it('avisa quando não há mensagens', () => {

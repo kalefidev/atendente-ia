@@ -1,4 +1,10 @@
-export type ConfigLoja = { baseUrl: string; token?: string; timeoutMs?: number };
+export type ConfigLoja = {
+  baseUrl: string;
+  token?: string;
+  timeoutMs?: number;
+  /** Chave que assina o id do rascunho do pedido. */
+  segredo?: string;
+};
 
 /** Erro com mensagem pronta para o modelo ler e repassar ao cliente. */
 export class ErroLoja extends Error {}

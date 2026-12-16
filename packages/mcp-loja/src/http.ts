@@ -1,28 +1,34 @@
-import { createServer, type Server } from 'node:http';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { createAdaptorServer } from '@hono/node-server';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import type { Server } from 'node:http';
 import { configDoAmbiente, criarServidor } from './servidor.ts';
 import type { ConfigLoja } from './api.ts';
 
-/** MCP por HTTP streamable, sem sessão, protegido por token Bearer. */
-export function criarServidorHttp(config: ConfigLoja, token: string): Server {
-  return createServer(async (req, res) => {
-    if (req.headers.authorization !== `Bearer ${token}`) {
-      res.writeHead(401, { 'content-type': 'application/json' }).end('{"erro":"token inválido"}');
-      return;
-    }
-    const transporte = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+/** MCP por HTTP streamable, sem sessão e com resposta JSON, protegido por token Bearer. Serve local e na Vercel. */
+export function criarHandlerMcp(config: ConfigLoja, token: string | undefined) {
+  if (!token) throw new Error('Defina MCP_TOKEN');
+  return async (req: Request): Promise<Response> => {
+    if (req.headers.get('authorization') !== `Bearer ${token}`)
+      return Response.json({ erro: 'token inválido' }, { status: 401 });
+    const transporte = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     const servidor = criarServidor(config);
-    res.on('close', () => void servidor.close());
     await servidor.connect(transporte);
-    await transporte.handleRequest(req, res);
-  });
+    try {
+      return await transporte.handleRequest(req);
+    } finally {
+      void servidor.close();
+    }
+  };
+}
+
+/** Servidor Node (ainda sem listen) com o mesmo handler. */
+export function criarServidorHttp(config: ConfigLoja, token: string): Server {
+  return createAdaptorServer({ fetch: criarHandlerMcp(config, token) }) as Server;
 }
 
 if (import.meta.main) {
-  const token = process.env.MCP_TOKEN;
-  if (!token) throw new Error('Defina MCP_TOKEN no .env');
   const porta = Number(process.env.MCP_PORT ?? 3333);
-  criarServidorHttp(configDoAmbiente(), token).listen(porta, () =>
+  criarServidorHttp(configDoAmbiente(), process.env.MCP_TOKEN!).listen(porta, () =>
     console.log(`MCP da loja em http://localhost:${porta}/mcp`),
   );
 }

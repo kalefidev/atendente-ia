@@ -2,6 +2,9 @@
   "name": "@atendente/agente",
   "private": true,
   "type": "module",
+  "exports": {
+    "./http": "./src/http.ts"
+  },
   "scripts": {
     "chat": "tsx --env-file-if-exists=../../.env src/chat.ts",
     "indexar": "tsx --env-file-if-exists=../../.env src/rag/indexar.ts",

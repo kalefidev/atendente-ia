@@ -1,0 +1,9 @@
+# Deploy pela CLI: só o código vai para a Vercel (nunca .env)
+.env
+.env.*
+node_modules
+.next
+.vercel
+test-results
+playwright-report
+n8n

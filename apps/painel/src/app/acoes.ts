@@ -5,12 +5,21 @@ import { redirect } from 'next/navigation';
 import { exigirAtendente } from '@/lib/acesso';
 import { decifrarContato } from '@/lib/contato';
 import { criarSupabase } from '@/lib/supabase';
-import type { Estado, Mensagem } from '@/lib/tipos';
+import { COLUNAS_MENSAGEM, paraMensagem, type Estado, type Mensagem } from '@/lib/tipos';
 
 export async function entrar(_anterior: string | null, form: FormData) {
   const supabase = await criarSupabase();
   const { error } = await supabase.auth.signInWithPassword({ email: String(form.get('email')), password: String(form.get('senha')) });
   if (error) return 'E-mail ou senha inválidos.';
+  redirect('/conversas');
+}
+
+/** Visitante: entra com o usuário demo (papel "demo", só leitura). As credenciais ficam só no ambiente. */
+export async function entrarComoVisitante() {
+  const { DEMO_EMAIL: email, DEMO_SENHA: password } = process.env;
+  if (!email || !password) return 'Login de visitante não configurado.';
+  const { error } = await (await criarSupabase()).auth.signInWithPassword({ email, password });
+  if (error) return 'Não deu para entrar como visitante agora.';
   redirect('/conversas');
 }
 
@@ -75,10 +84,10 @@ export async function lerMensagens(conversaId: string): Promise<Mensagem[]> {
   const supabase = await exigirAtendente();
   const { data, error } = await supabase
     .from('mensagens')
-    .select('id, autor, texto, criada_em')
+    .select(COLUNAS_MENSAGEM)
     .eq('conversa_id', conversaId)
     .order('id')
     .limit(200);
   if (error) throw new Error(error.message);
-  return data as Mensagem[];
+  return (data as Mensagem[]).map(paraMensagem);
 }

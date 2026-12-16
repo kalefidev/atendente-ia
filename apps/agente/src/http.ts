@@ -19,6 +19,10 @@ const Entrada = z.object({
   texto: z.string().trim().min(1).max(4000),
 });
 
+/** A conversa passa para humano quando o agente chama a tool, quando o modelo falha ou quando a resposta promete chamar alguém. */
+export const vaiParaHumano = (resposta: string, tools: string[]) =>
+  resposta === FALHA || tools.includes('chamar_atendente') || /vou chamar um atendente/i.test(resposta);
+
 export type PedidoConfirmado = { id: number; totalCentavos: number; status: string };
 
 /** Pedido gravado neste turno (resultado de confirmar_pedido sem erro), para o canal avisar e registrar. */
@@ -73,7 +77,7 @@ export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
     }
     const resposta = r.texto.trim() || FALHA;
     await memoria.registrar(conversa.id, 'agente', resposta, { passos: r.novas });
-    if (resposta === FALHA || r.tools.includes('chamar_atendente')) {
+    if (vaiParaHumano(resposta, r.tools)) {
       await memoria.mudarEstado(conversa.id, 'aguardando_humano');
       saida.estado = 'aguardando_humano';
     }
@@ -83,12 +87,27 @@ export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
   return app;
 }
 
-if (import.meta.main) {
-  const { WEBHOOK_TOKEN: token, CONTATO_SEGREDO: segredo } = process.env;
-  if (!token || !segredo) throw new Error('Defina WEBHOOK_TOKEN e CONTATO_SEGREDO no .env');
+/** Serverless (Vercel): abre o MCP por HTTP (MCP_URL) a cada mensagem e fecha no fim; nada fica aberto entre requisições. */
+export const responderPorMensagem: Responder = async (historico) => {
   const mcp = await conectarMcp();
-  const responder = criarAgente({ model: criarModelo(), tools: { ...(await mcp.tools()), ...ferramentasInternas() } });
-  const app = criarApp({ memoria: criarMemoria(criarSupabase(), segredo), responder, token });
+  try {
+    return await criarAgente({ model: criarModelo(), tools: { ...(await mcp.tools()), ...ferramentasInternas() } })(historico);
+  } finally {
+    await mcp.close();
+  }
+};
+
+/** App com a configuração do ambiente. Sem `responder`, usa o de serverless. */
+export function appDoAmbiente(responder: Responder = responderPorMensagem, env = process.env) {
+  const { WEBHOOK_TOKEN: token, CONTATO_SEGREDO: segredo } = env;
+  if (!token || !segredo) throw new Error('Defina WEBHOOK_TOKEN e CONTATO_SEGREDO no .env');
+  return criarApp({ memoria: criarMemoria(criarSupabase(env), segredo), responder, token });
+}
+
+if (import.meta.main) {
+  // Local: uma conexão MCP (stdio, ou HTTP com MCP_URL) para o processo todo.
+  const mcp = await conectarMcp();
+  const app = appDoAmbiente(criarAgente({ model: criarModelo(), tools: { ...(await mcp.tools()), ...ferramentasInternas() } }));
   serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }, (info) =>
     console.log(`API do agente em http://localhost:${info.port} (POST /mensagens)`),
   );
