@@ -1,7 +1,9 @@
 import { Simulador } from '@/componentes/Simulador';
+import { papel } from '@/lib/acesso';
 import { falarNoSimulador, lerMensagens } from '../acoes';
 
-export default function SimuladorPagina() {
+export default async function SimuladorPagina() {
+  if ((await papel()) !== 'atendente') return <p className="meta">O simulador chama o modelo de verdade: fica só para atendentes.</p>;
   return (
     <>
       <h1>Simulador</h1>

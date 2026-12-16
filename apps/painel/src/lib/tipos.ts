@@ -20,7 +20,21 @@ export type Mensagem = {
   autor: 'cliente' | 'agente' | 'humano';
   texto: string;
   criada_em: string;
+  /** Tools que o agente chamou para chegar nesta resposta. */
+  tools?: string[];
 };
+
+type Passo = { role: string; content: string | { type: string; toolName?: string }[] };
+
+/** Nomes das tools chamadas nos passos que o agente grava com a resposta (coluna mensagens.passos). */
+export const toolsDosPassos = (passos: unknown): string[] =>
+  ((passos as Passo[] | null) ?? []).flatMap((m) =>
+    m.role === 'assistant' && Array.isArray(m.content) ? m.content.flatMap((p) => (p.type === 'tool-call' && p.toolName ? [p.toolName] : [])) : [],
+  );
+
+/** Colunas da mensagem para o painel; `passos` vira só a lista de tools. */
+export const COLUNAS_MENSAGEM = 'id, autor, texto, criada_em, passos';
+export const paraMensagem = ({ passos, ...m }: Mensagem & { passos?: unknown }): Mensagem => ({ ...m, tools: toolsDosPassos(passos) });
 
 export type CasoEval = {
   id: string;

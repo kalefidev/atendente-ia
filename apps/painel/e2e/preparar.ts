@@ -20,7 +20,7 @@ export default async function preparar(config: FullConfig) {
   await pagina.goto('/login');
   await pagina.getByLabel('E-mail').fill(EMAIL);
   await pagina.getByLabel('Senha').fill(senha);
-  await pagina.getByRole('button', { name: 'Entrar' }).click();
+  await pagina.getByRole('button', { name: 'Entrar', exact: true }).click();
   await pagina.waitForURL('**/conversas');
   await pagina.context().storageState({ path: 'e2e/.auth/sessao.json' });
   await navegador.close();

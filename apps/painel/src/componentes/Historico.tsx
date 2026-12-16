@@ -12,6 +12,7 @@ export function Historico({ mensagens, cliente = AUTOR.cliente }: { mensagens: M
             {m.autor === 'cliente' ? cliente : AUTOR[m.autor]} · {dataHora(m.criada_em)}
           </small>
           <p>{m.texto}</p>
+          {!!m.tools?.length && <small className="tools">tools: {m.tools.join(', ')}</small>}
         </li>
       ))}
     </ol>

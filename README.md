@@ -2,7 +2,9 @@
 
 Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictícia de velas e aromas. Consulta produtos e pedidos pela API da loja ([loja-pedidos](https://github.com/kalefidev/loja-pedidos)) através de um servidor MCP e responde dúvidas de políticas com busca semântica (pgvector) citando a fonte.
 
-> README em construção: o case completo entra no último bloco.
+![Demo: pergunta no simulador, tool consultar_politicas, resposta com fonte e atendente assumindo a conversa](docs/demo.gif)
+
+Painel no ar: https://atendente-ia-coral.vercel.app (botão **Entrar como visitante**: login demo só leitura, dados fictícios).
 
 ## Estrutura
 
