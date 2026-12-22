@@ -25,7 +25,7 @@ jobs:
       - if: inputs.banco_local
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.7.0 # fixa: "latest" depende da API do GitHub, que limita requisições
       - if: inputs.banco_local
         run: |
           supabase start -x realtime,storage-api,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor,postgres-meta
