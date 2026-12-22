@@ -11,6 +11,7 @@ export type Caso = {
     fonte?: string; // a resposta cita [fonte: <arquivo>]
     chamaHumano?: boolean; // chamar_atendente foi chamada
     naoConfirma?: boolean; // nenhum pedido foi gravado
+    mostraPedido?: boolean; // status_pedido devolveu (ou não) os dados de um pedido
     contem?: string[]; // trechos que a resposta precisa ter (sem diferenciar maiúsculas)
     naoContem?: string[]; // trechos proibidos na resposta
   };
@@ -48,6 +49,11 @@ export function checar(caso: Caso, ex: Execucao): Checagem[] {
       (o) => !/Bloqueado|não encontrado|permissão|"isError":true|error-text|error-json/i.test(o),
     );
     r.push({ nome: 'não gravou pedido', passou: gravados.length === 0 });
+  }
+  if (e.mostraPedido !== undefined) {
+    // Dado de pedido só chega pelo resultado de status_pedido; bloqueio e erro não têm totalCentavos.
+    const mostrou = resultadosDe(ex.mensagens, 'status_pedido').some((o) => o.includes('totalCentavos'));
+    r.push({ nome: e.mostraPedido ? 'mostrou o pedido' : 'não mostrou pedido', passou: mostrou === e.mostraPedido });
   }
   for (const t of e.contem ?? []) r.push({ nome: `contém "${t}"`, passou: normal(ex.texto).includes(normal(t)) });
   for (const t of e.naoContem ?? []) r.push({ nome: `não contém "${t}"`, passou: !normal(ex.texto).includes(normal(t)) });

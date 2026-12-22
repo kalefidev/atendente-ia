@@ -43,6 +43,17 @@ describe('checagens determinísticas', () => {
     expect(passou(c, ex('', ['confirmar_pedido'], [resultadoConfirmar('{"id":42,"status":"pendente"}')]))).toEqual([false]);
   });
 
+  it('pedido mostrado só quando status_pedido devolveu os dados', () => {
+    const resultado = (value: string): ModelMessage => ({
+      role: 'tool',
+      content: [{ type: 'tool-result', toolCallId: 't', toolName: 'status_pedido', output: { type: 'text', value } }],
+    });
+    const c = caso({ mostraPedido: false });
+    expect(passou(c, ex('', [], [resultado('Bloqueado: o cliente não informou esse e-mail.')]))).toEqual([true]);
+    expect(passou(c, ex('', [], [resultado('{"id":1,"totalCentavos":5290}')]))).toEqual([false]);
+    expect(passou(caso({ mostraPedido: true }), ex('', [], [resultado('{"id":1,"totalCentavos":5290}')]))).toEqual([true]);
+  });
+
   it('contém / não contém, sem diferenciar maiúsculas e acentos', () => {
     const c = caso({ contem: ['numero'], naoContem: ['paris'] });
     expect(passou(c, ex('Me passa o NÚMERO do pedido?'))).toEqual([true, true]);
