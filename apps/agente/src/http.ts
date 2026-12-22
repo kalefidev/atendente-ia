@@ -8,7 +8,11 @@ import { criarMemoria, type Memoria } from './memoria.ts';
 import { criarModelo } from './provedor.ts';
 import { criarSupabase } from './supabase.ts';
 
-export type Responder = (historico: ModelMessage[]) => Promise<{ texto: string; novas: ModelMessage[]; tools: string[] }>;
+/** `origem` é o id da conversa: a loja usa para limitar tentativas de consulta. O modelo não vê. */
+export type Responder = (
+  historico: ModelMessage[],
+  origem?: string,
+) => Promise<{ texto: string; novas: ModelMessage[]; tools: string[] }>;
 
 export const FALHA = 'Desculpe, tive um problema técnico agora. Vou chamar um atendente.';
 
@@ -70,7 +74,7 @@ export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
 
     let r: Awaited<ReturnType<Responder>>;
     try {
-      r = await responder(await memoria.historico(conversa.id, historicoMax));
+      r = await responder(await memoria.historico(conversa.id, historicoMax), conversa.id);
     } catch (erro) {
       console.error('[agente]', (erro as Error).message);
       r = { texto: FALHA, novas: [], tools: ['chamar_atendente'] };
@@ -88,8 +92,8 @@ export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
 }
 
 /** Serverless (Vercel): abre o MCP por HTTP (MCP_URL) a cada mensagem e fecha no fim; nada fica aberto entre requisições. */
-export const responderPorMensagem: Responder = async (historico) => {
-  const mcp = await conectarMcp();
+export const responderPorMensagem: Responder = async (historico, origem) => {
+  const mcp = await conectarMcp(process.env, undefined, origem);
   try {
     return await criarAgente({ model: criarModelo(), tools: { ...(await mcp.tools()), ...ferramentasInternas() } })(historico);
   } finally {

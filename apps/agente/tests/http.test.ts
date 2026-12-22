@@ -68,13 +68,15 @@ describe.skipIf(!url || !chave)('POST /mensagens (Supabase local)', () => {
   const memoria = criarMemoria(supabase, 'segredo-de-teste');
   const TOKEN = 'token-teste';
   let recebidos: ModelMessage[][] = [];
+  let origens: (string | undefined)[] = [];
   let proxima: Awaited<ReturnType<Responder>> | Error;
 
   const app = criarApp({
     memoria,
     token: TOKEN,
-    responder: async (historico) => {
+    responder: async (historico, origem) => {
       recebidos.push(historico);
+      origens.push(origem);
       if (proxima instanceof Error) throw proxima;
       return proxima;
     },
@@ -92,6 +94,7 @@ describe.skipIf(!url || !chave)('POST /mensagens (Supabase local)', () => {
 
   beforeEach(() => {
     recebidos = [];
+    origens = [];
     proxima = falar('Olá! Como posso ajudar?');
   });
   afterAll(async () => {
@@ -111,6 +114,7 @@ describe.skipIf(!url || !chave)('POST /mensagens (Supabase local)', () => {
     expect(r.status).toBe(200);
     const corpo = await r.json();
     expect(corpo).toMatchObject({ resposta: 'Olá! Como posso ajudar?', estado: 'bot' });
+    expect(origens).toEqual([corpo.conversaId]);
 
     const { data: conversa } = await supabase.from('conversas').select('*').eq('id', corpo.conversaId).single();
     expect(conversa.contato_final).toBe(c.slice(-4));
