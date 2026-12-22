@@ -11,7 +11,7 @@ export function criarHandlerMcp(config: ConfigLoja, token: string | undefined) {
     if (req.headers.get('authorization') !== `Bearer ${token}`)
       return Response.json({ erro: 'token inválido' }, { status: 401 });
     const transporte = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    const servidor = criarServidor(config);
+    const servidor = criarServidor({ ...config, origem: req.headers.get('x-origem') ?? undefined });
     await servidor.connect(transporte);
     try {
       return await transporte.handleRequest(req);

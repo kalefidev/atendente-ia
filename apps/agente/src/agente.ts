@@ -3,7 +3,7 @@ import { createMCPClient, type MCPTransport } from '@ai-sdk/mcp';
 import { Experimental_StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { protegerConfirmacao } from './guardrails.ts';
+import { protegerConfirmacao, protegerEmail } from './guardrails.ts';
 import { PROMPT } from './prompt.ts';
 import { criarEmbedder } from './provedor.ts';
 import { buscarNoSupabase, criarConsultarPoliticas } from './rag/consultar.ts';
@@ -29,11 +29,13 @@ export function ferramentasInternas(env = process.env): ToolSet {
 export const MAX_PASSOS = 6;
 
 /** Conecta no servidor MCP da loja: HTTP se MCP_URL existir, senão sobe o servidor por stdio. */
-export async function conectarMcp(env = process.env, transporte?: MCPTransport) {
+export async function conectarMcp(env = process.env, transporte?: MCPTransport, origem?: string) {
+  const headers: Record<string, string> = { authorization: `Bearer ${env.MCP_TOKEN}` };
+  if (origem) headers['x-origem'] = origem;
   const transport =
     transporte ??
     (env.MCP_URL
-      ? { type: 'http' as const, url: env.MCP_URL, headers: { authorization: `Bearer ${env.MCP_TOKEN}` } }
+      ? { type: 'http' as const, url: env.MCP_URL, headers }
       : new Experimental_StdioMCPTransport({
           command: process.execPath,
           args: ['--import', 'tsx', fileURLToPath(import.meta.resolve('@atendente/mcp-loja/stdio'))],
@@ -48,7 +50,7 @@ export function criarAgente({ model, tools, maxRetries }: { model: LanguageModel
       model,
       instructions: PROMPT,
       messages: historico,
-      tools: protegerConfirmacao(tools, historico),
+      tools: protegerConfirmacao(protegerEmail(tools, historico), historico),
       stopWhen: stepCountIs(MAX_PASSOS),
       maxRetries,
     });

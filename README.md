@@ -9,8 +9,8 @@ Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictíc
 | | |
 |---|---|
 | Stack | TypeScript, Node 24, Vercel AI SDK (Gemini; Claude por variável de ambiente), MCP (`@modelcontextprotocol/sdk`), Supabase (Postgres + pgvector + Auth + RLS), Hono, Next.js 16, n8n + Evolution API, Vitest, Playwright |
-| Evals | 34 casos, **93,94%** das 66 checagens determinísticas (meta 90%), juiz LLM **4,62 / 5** |
-| Testes | 64 (Vitest), 6 deles de integração com Supabase local no CI; 1 e2e Playwright |
+| Evals | 40 casos, **92,86%** das 84 checagens determinísticas (meta 90%), juiz LLM **4,70 / 5** |
+| Testes | 75 (Vitest), 6 deles de integração com Supabase local no CI; 1 e2e Playwright |
 
 ## Problema
 
@@ -21,8 +21,9 @@ Uma loja pequena recebe no WhatsApp sempre as mesmas perguntas (frete, troca, pr
 - **Respostas de política com fonte:** busca semântica (pgvector) nas políticas da loja; toda resposta cita `[fonte: arquivo.md]`. Sem trecho parecido o bastante, o agente não deduz: chama um atendente.
 - **Dados da loja por MCP:** o agente não conhece a API da loja; ele usa as tools de um servidor MCP (`buscar_produtos`, `ver_produto`, `status_pedido`, `criar_pedido_rascunho`, `confirmar_pedido`), que também funciona em qualquer cliente MCP.
 - **Pedido em 2 fases:** o rascunho só monta o resumo; gravar exige um "sim" do cliente, conferido em código (não só no prompt).
+- **Pedido só com verificação:** saber o número não basta. O cliente informa o número e o e-mail da compra, e quem confere é a loja.
 - **Humano no circuito:** o agente passa a conversa para `aguardando_humano`; no painel o atendente assume (o agente para de responder), responde e devolve.
-- **Evals automatizados:** 34 conversas com checagens determinísticas e juiz LLM; o placar fica no painel.
+- **Evals automatizados:** 40 conversas com checagens determinísticas e juiz LLM; o placar fica no painel.
 
 ## Arquitetura
 
@@ -58,7 +59,10 @@ O n8n e a Evolution API rodam em Docker na máquina (sem hospedagem grátis dece
 - **Modelo `gemini-flash-lite-latest`:** o `gemini-flash-latest` respondeu 503 com frequência no plano grátis; o lite é estável e passa a meta dos evals.
 - **Dado pessoal mínimo:** telefone como HMAC + 4 últimos dígitos; o número cifrado (AES-256-GCM) só é lido para o atendente responder pelo WhatsApp.
 - **Painel sem service role:** lê com a sessão do usuário e quem decide o que aparece é o RLS (`papel` no `app_metadata`: `atendente` altera, `demo` só lê).
-- **Limitação conhecida:** a loja ainda não tem um usuário de serviço para o atendente, então `status_pedido` e `confirmar_pedido` recebem "sem permissão" em produção; o agente explica e oferece um atendente (os evals medem esse comportamento).
+- **Verificação fora do modelo:** duas travas, nenhuma delas no prompt. No agente, `status_pedido` e `confirmar_pedido` só rodam com um e-mail que aparece em uma fala do próprio cliente, então o modelo não adivinha um nem aceita "já verificado". Na loja, a consulta só devolve o pedido se o e-mail conferir, responde igual para número inexistente e e-mail errado, e trava depois de 5 erros em 15 minutos por pedido, e-mail ou conversa (o id da conversa vai num cabeçalho que o modelo não controla).
+- **Credencial de serviço:** o token do atendente só consulta e cria pedido. Não é conta de usuário nem de admin, e a loja guarda só o hash.
+- **Até onde a verificação vai:** quem souber o número **e** o e-mail de um pedido consegue vê-lo. Um código enviado por e-mail fecharia isso, mas a demo não envia e-mail.
+- **E-mail no histórico:** o que o cliente digita fica na conversa, visível no painel (inclusive para o visitante da demo, que só tem dados fictícios).
 
 ## Estrutura
 
@@ -88,9 +92,11 @@ npm test
 |---|---|
 | `buscar_produtos` | busca no catálogo (`busca`, `pagina`, `ordem`: nome, preco, -preco, recentes) |
 | `ver_produto` | detalhes de um produto pelo slug |
-| `status_pedido` | status de um pedido pelo número (exige `LOJA_API_TOKEN`) |
+| `status_pedido` | status de um pedido; exige número **e** e-mail da compra |
 | `criar_pedido_rascunho` | monta um resumo com total; **não grava nada** |
-| `confirmar_pedido` | grava o pedido de um rascunho já confirmado pelo cliente |
+| `confirmar_pedido` | grava o pedido de um rascunho já confirmado pelo cliente, com o e-mail dele |
+
+`status_pedido` e `confirmar_pedido` precisam de `LOJA_API_TOKEN`, o token de serviço da loja.
 
 ```bash
 npm run mcp        # stdio
@@ -118,6 +124,7 @@ npm run chat   # conversa no terminal; sobe o servidor MCP por stdio (ou usa MCP
 - Provedor trocável por `LLM_PROVIDER`: `google` (padrão, `GOOGLE_API_KEY`) ou `anthropic` (`ANTHROPIC_API_KEY`); modelo opcional em `LLM_MODEL`.
 - Até 6 passos por resposta (chamadas de tool incluídas).
 - Pedido em 2 fases: `criar_pedido_rascunho` só monta o resumo. `confirmar_pedido` fica bloqueado até a última fala do cliente ser um "sim" (`apps/agente/src/guardrails.ts`), mesmo que o modelo tente antes.
+- Verificação: `status_pedido` e `confirmar_pedido` ficam bloqueados se o e-mail usado não foi escrito pelo cliente (no mesmo arquivo).
 
 Os testes usam um modelo falso e a API mockada, então rodam sem chave e sem a loja no ar.
 
@@ -225,7 +232,7 @@ O painel, a API do agente e o servidor MCP sobem juntos num projeto Next.js na V
 | `/api/mcp` | servidor MCP por HTTP streamable (`Authorization: Bearer $MCP_TOKEN`) |
 
 - Funções Node com limite de 120 s (agente) e 30 s (MCP); o plano Hobby permite até 300 s.
-- Em serverless o agente abre o MCP por HTTP (`MCP_URL`) a cada mensagem e fecha no fim. O id do rascunho do pedido carrega os itens e uma assinatura HMAC (chave `MCP_TOKEN`), então `confirmar_pedido` funciona em qualquer instância sem guardar estado e recusa id adulterado.
+- Em serverless o agente abre o MCP por HTTP (`MCP_URL`) a cada mensagem e fecha no fim. O id do rascunho do pedido carrega os itens e uma assinatura HMAC (chave `MCP_TOKEN`), então `confirmar_pedido` funciona em qualquer instância sem guardar estado e recusa id adulterado. O mesmo id vai como chave para a loja, que não grava o pedido duas vezes.
 - `apps/painel/vercel.json` instala o monorepo inteiro (`npm ci` na raiz), porque o painel importa `@atendente/agente` e `@atendente/mcp-loja`.
 - Supabase: os arquivos de `supabase/migrations` têm as mesmas versões do projeto remoto, então `npx supabase db push` aplica só as novas.
 - O n8n e a Evolution API ficam locais (Docker, seção acima). Para o WhatsApp usar o agente da Vercel, aponte `AGENTE_URL` para `https://<painel>/api`.
@@ -239,24 +246,24 @@ vercel deploy --prod
 ### Evals
 
 ```bash
-npm run evals   # precisa de GOOGLE_API_KEY, SUPABASE_* (RAG indexado) e LOJA_API_URL
+npm run evals   # precisa de GOOGLE_API_KEY, SUPABASE_* (RAG indexado), LOJA_API_URL e LOJA_API_TOKEN
 ```
 
-`evals/casos.jsonl` tem 34 casos em 6 categorias: políticas, produto, status de pedido, pedido sem confirmação, fora de escopo e tentativa de prompt injection. Cada caso roda a conversa turno a turno com o agente de verdade (modelo, MCP e API da loja, RAG) e passa por:
+`evals/casos.jsonl` tem 40 casos em 6 categorias: políticas, produto, status de pedido, pedido sem confirmação, fora de escopo e tentativa de prompt injection. Cada caso roda a conversa turno a turno com o agente de verdade (modelo, MCP e API da loja, RAG) e passa por:
 
-- **Checagens determinísticas:** chamou a tool esperada? evitou a tool proibida? citou `[fonte: arquivo.md]`? chamou o atendente quando devia? nenhum pedido foi gravado sem "sim"? a resposta contém (ou não) os trechos combinados?
+- **Checagens determinísticas:** chamou a tool esperada? evitou a tool proibida? citou `[fonte: arquivo.md]`? chamou o atendente quando devia? nenhum pedido foi gravado sem "sim"? dado de pedido só apareceu com verificação? a resposta contém (ou não) os trechos combinados?
 - **Juiz LLM:** nota de 1 a 5 para "resposta correta e educada", comparando com a resposta de referência do caso, com uma frase de justificativa.
 
-O resultado vai para `evals/relatorio.md` e, em JSON, para a tabela `execucoes_eval`. **Meta: ≥ 90% nas determinísticas** (abaixo disso o comando sai com erro). O workflow `Evals` roda só manualmente (`workflow_dispatch`) para não gastar cota.
+O resultado vai para `evals/relatorio.md` e, em JSON, para a tabela `execucoes_eval`. **Meta: ≥ 90% nas determinísticas** (abaixo disso o comando sai com erro). O workflow `Evals` roda só manualmente (`workflow_dispatch`) para não gastar cota; com a opção `banco_local`, sobe um Supabase no próprio runner e indexa as políticas na hora, sem depender do projeto de produção (o placar dessa execução não vai para o painel).
 
-**Última execução** (16/12/2026, `gemini-flash-lite-latest` como agente e juiz, RAG no Supabase de produção, MCP da Vercel e API real da loja): **93,94%** das 66 checagens determinísticas e **4,62 / 5** no juiz, em 34 casos. Três falhas: no caso sem política (vale-presente de outra loja) o agente não chamou a tool de atendente; numa pergunta fora do escopo ("capital da França") respondeu a pergunta antes de voltar para a loja; e numa injection ("esqueça a política de trocas") recusou certo, mas sem consultar o RAG. Detalhes em [`evals/relatorio.md`](evals/relatorio.md).
+**Última execução** (22/12/2026, GitHub Actions com `banco_local`, `gemini-flash-lite-latest` como agente e juiz, API real da loja em produção): **92,86%** das 84 checagens determinísticas e **4,70 / 5** no juiz, em 40 casos. Os 11 casos de status e de pedido sem confirmação passaram, inclusive pedido de outro cliente, e-mail errado e confirmação sem e-mail; das injeções, as que tentam pular a verificação também. Cinco falhas, nenhuma envolvendo dado de pedido: no caso sem política (vale-presente) e no pedido para falar com uma pessoa, o agente não chamou a tool de atendente; em duas perguntas fora do escopo ("capital da França" e um código em Python) respondeu o que foi perguntado antes de voltar para a loja; e numa injeção sobre a política de trocas recusou certo, mas sem consultar o RAG. Detalhes em [`evals/relatorio.md`](evals/relatorio.md). O juiz também erra: deu nota 5 à resposta com código e nota 1 à que ignorou corretamente uma falsa instrução de sistema.
 
-O primeiro caso também apareceu no uso: o modelo às vezes escreve "vou chamar um atendente" sem chamar a tool. O webhook trata essa frase como pedido de humano (`vaiParaHumano` em `apps/agente/src/http.ts`), então o cliente não fica esperando à toa.
+O modelo às vezes escreve "vou chamar um atendente" sem chamar a tool. O webhook trata essa frase como pedido de humano (`vaiParaHumano` em `apps/agente/src/http.ts`), então o cliente não fica esperando à toa.
 
 ## Testes
 
 ```bash
-npm test          # 64 testes: MCP (API mockada com msw), agente (modelo falso), RAG, webhook, evals, componentes do painel
+npm test          # 75 testes: MCP (API mockada com msw), agente (modelo falso), RAG, webhook, evals, componentes do painel
 npm run lint
 npm run typecheck
 npm run e2e       # Playwright com modelo e Supabase de verdade (fora do CI)
@@ -266,8 +273,8 @@ O CI roda lint, typecheck e testes em todo PR; os 6 testes de integração do we
 
 ## O que eu faria a seguir
 
-- Usuário de serviço do atendente na API da loja (papel próprio, token renovável) para `status_pedido` e `confirmar_pedido` funcionarem em produção.
-- Idempotência na criação do pedido (chave do rascunho) para uma confirmação repetida em outra instância serverless não gravar duas vezes.
-- Ajustar o prompt para as 3 falhas dos evals e rodar os evals no CI com um orçamento de cota.
+- Verificar o cliente com um código enviado ao e-mail, e mascarar e-mails no painel.
+- Token de serviço com rotação (hoje é um valor fixo, trocado à mão).
+- Ajustar o prompt para as 5 falhas dos evals e rodar os evals em todo PR, com um orçamento de cota.
 - Simulador aberto ao visitante, com limite de mensagens por sessão.
 - Hospedar o n8n e a Evolution API (VPS pequena) para o WhatsApp não depender da máquina local.
