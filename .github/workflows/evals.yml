@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       modelo:
-        description: Modelo do agente e do juiz (vazio = padrão do provedor)
+        description: Modelo do agente e do juiz
         required: false
-        default: ''
+        default: gemini-flash-lite-latest
+      banco_local:
+        description: Supabase local no runner (políticas indexadas na hora; o placar não vai para o painel)
+        type: boolean
+        default: false
 jobs:
   evals:
     runs-on: ubuntu-latest
@@ -17,15 +21,35 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Não depende do projeto de produção (que pausa por inatividade): migrations + índice das políticas.
+      - if: inputs.banco_local
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - if: inputs.banco_local
+        run: |
+          supabase start -x realtime,storage-api,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor,postgres-meta
+          supabase status -o json > "$RUNNER_TEMP/supabase.json"
+          echo "SUPABASE_URL=$(jq -r .API_URL "$RUNNER_TEMP/supabase.json")" >> "$GITHUB_ENV"
+          echo "SUPABASE_SERVICE_ROLE_KEY=$(jq -r .SERVICE_ROLE_KEY "$RUNNER_TEMP/supabase.json")" >> "$GITHUB_ENV"
+      - if: inputs.banco_local
+        run: npm run indexar
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      - if: ${{ !inputs.banco_local }}
+        run: |
+          echo "SUPABASE_URL=$URL" >> "$GITHUB_ENV"
+          echo "SUPABASE_SERVICE_ROLE_KEY=$CHAVE" >> "$GITHUB_ENV"
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          CHAVE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - run: npm run evals
         env:
           LOJA_API_URL: https://loja-pedidos-opal.vercel.app/api
           LOJA_API_TOKEN: ${{ secrets.LOJA_API_TOKEN }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           LLM_MODEL: ${{ inputs.modelo }}
-          EVALS_PAUSA_MS: 1500
+          EVALS_PAUSA_MS: 6000
       - name: Relatório no resumo da execução
         if: always() && hashFiles('evals/relatorio.md') != ''
         run: cat evals/relatorio.md >> "$GITHUB_STEP_SUMMARY"
