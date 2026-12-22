@@ -30,6 +30,8 @@ function itensDoRascunho(id: string, segredo: string): Item[] | null {
   });
 }
 
+const email = z.string().min(3).max(120).describe('E-mail da compra, exatamente como o cliente escreveu');
+
 const reais = (centavos: number) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const texto = (t: string): CallToolResult => ({ content: [{ type: 'text', text: t }] });
 const json = (dado: unknown) => texto(JSON.stringify(dado));
@@ -82,11 +84,16 @@ export function criarServidor(config: ConfigLoja): McpServer {
   servidor.registerTool(
     'status_pedido',
     {
-      description: 'Consulta o status de um pedido pelo número (ex.: 7). Valores em centavos.',
-      inputSchema: { pedidoId: z.number().int().positive() },
+      description:
+        'Consulta o status de um pedido. Exige o número E o e-mail da compra, informados pelo cliente. Valores em centavos.',
+      inputSchema: { pedidoId: z.number().int().positive(), email },
       annotations: { readOnlyHint: true },
     },
-    ({ pedidoId }) => seguro(async () => json(await api(`/pedidos/${pedidoId}`))),
+    ({ pedidoId, email }) =>
+      seguro(async () => {
+        const body = JSON.stringify({ pedidoId, email, origem: config.origem });
+        return json(await api('/atendimento/pedidos/consulta', { method: 'POST', body }));
+      }),
   );
 
   servidor.registerTool(
@@ -125,14 +132,16 @@ export function criarServidor(config: ConfigLoja): McpServer {
     'confirmar_pedido',
     {
       description: 'Grava o pedido de um rascunho. Só use depois de o cliente responder "sim" ao resumo.',
-      inputSchema: { rascunhoId: z.string().min(1) },
+      inputSchema: { rascunhoId: z.string().min(1), email },
     },
-    ({ rascunhoId }) =>
+    ({ rascunhoId, email }) =>
       seguro(async () => {
         const itens = itensDoRascunho(rascunhoId, segredo);
         if (!itens) throw new ErroLoja('Rascunho não encontrado. Monte o pedido de novo com criar_pedido_rascunho.');
         if (confirmados.has(rascunhoId)) throw new ErroLoja('Este rascunho já virou pedido.');
-        const pedido = await api('/pedidos', { method: 'POST', body: JSON.stringify({ itens }) });
+        // A chave faz a loja devolver o mesmo pedido se a confirmação se repetir em outra instância.
+        const body = JSON.stringify({ email, itens, chave: rascunhoId });
+        const pedido = await api('/atendimento/pedidos', { method: 'POST', body });
         confirmados.add(rascunhoId);
         return json(pedido);
       }),

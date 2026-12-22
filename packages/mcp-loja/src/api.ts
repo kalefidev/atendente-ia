@@ -4,6 +4,8 @@ export type ConfigLoja = {
   timeoutMs?: number;
   /** Chave que assina o id do rascunho do pedido. */
   segredo?: string;
+  /** Conversa que está consultando, para a loja limitar tentativas também por conversa. */
+  origem?: string;
 };
 
 /** Erro com mensagem pronta para o modelo ler e repassar ao cliente. */
@@ -11,6 +13,9 @@ export class ErroLoja extends Error {}
 
 const MENSAGENS: Record<string, string> = {
   ESTOQUE_INSUFICIENTE: 'Estoque insuficiente para um dos itens. Ofereça uma quantidade menor ou outro produto.',
+  // Uma mensagem só para número inexistente e e-mail errado: não revela quais pedidos existem.
+  PEDIDO_NAO_ENCONTRADO: 'Não encontrei um pedido com esse número e esse e-mail. Peça ao cliente para conferir os dois.',
+  MUITAS_TENTATIVAS: 'Muitas tentativas de consulta. Não tente de novo: avise o cliente e chame um atendente humano.',
 };
 
 export async function chamarApi(config: ConfigLoja, caminho: string, init: RequestInit = {}): Promise<unknown> {

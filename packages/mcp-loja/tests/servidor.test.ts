@@ -10,6 +10,7 @@ import { criarServidor, criarServidorHttp } from '../src/index.ts';
 const API = 'http://loja.teste';
 const lavanda = { id: 1, slug: 'vela-lavanda', nome: 'Vela de Lavanda', precoCentavos: 4990, estoque: 3 };
 let pedidoRecebido: unknown;
+let consultaRecebida: { corpo: unknown; auth: string | null } | undefined;
 
 const msw = setupServer(
   http.get(`${API}/produtos`, ({ request }) => {
@@ -21,8 +22,15 @@ const msw = setupServer(
       ? HttpResponse.json(lavanda)
       : HttpResponse.json({ erro: { codigo: 'PRODUTO_NAO_ENCONTRADO', mensagem: 'Produto não encontrado' } }, { status: 404 }),
   ),
-  http.get(`${API}/pedidos/:id`, ({ params }) => HttpResponse.json({ id: Number(params.id), status: 'enviado' })),
-  http.post(`${API}/pedidos`, async ({ request }) => {
+  // Como na loja: só devolve o pedido quando número e e-mail conferem.
+  http.post(`${API}/atendimento/pedidos/consulta`, async ({ request }) => {
+    const corpo = (await request.json()) as { pedidoId: number; email: string };
+    consultaRecebida = { corpo, auth: request.headers.get('authorization') };
+    return corpo.pedidoId === 7 && corpo.email === 'ana@exemplo.test'
+      ? HttpResponse.json({ id: 7, status: 'enviado' })
+      : HttpResponse.json({ erro: { codigo: 'PEDIDO_NAO_ENCONTRADO', mensagem: 'Pedido não encontrado' } }, { status: 404 });
+  }),
+  http.post(`${API}/atendimento/pedidos`, async ({ request }) => {
     pedidoRecebido = await request.json();
     return HttpResponse.json({ id: 42, status: 'pendente', totalCentavos: 9980 }, { status: 201 });
   }),
@@ -40,9 +48,9 @@ beforeAll(() =>
 afterEach(() => msw.resetHandlers());
 afterAll(() => msw.close());
 
-async function conectar(timeoutMs?: number) {
+async function conectar(timeoutMs?: number, origem?: string) {
   const [a, b] = InMemoryTransport.createLinkedPair();
-  await criarServidor({ baseUrl: API, timeoutMs, segredo: 'teste' }).connect(a);
+  await criarServidor({ baseUrl: API, token: 'servico', timeoutMs, segredo: 'teste', origem }).connect(a);
   const cliente = new Client({ name: 'teste', version: '1.0.0' });
   await cliente.connect(b);
   return cliente;
@@ -69,9 +77,39 @@ describe('servidor MCP da loja', () => {
     expect(textoDe(r)).toBe('Produto não encontrado');
   });
 
-  it('status_pedido consulta o pedido', async () => {
-    const r = await (await conectar()).callTool({ name: 'status_pedido', arguments: { pedidoId: 7 } });
+  it('status_pedido manda número, e-mail e a conversa de origem com o token de serviço', async () => {
+    const cliente = await conectar(undefined, 'conversa-1');
+    const r = await cliente.callTool({ name: 'status_pedido', arguments: { pedidoId: 7, email: 'ana@exemplo.test' } });
     expect(JSON.parse(textoDe(r))).toEqual({ id: 7, status: 'enviado' });
+    expect(consultaRecebida).toEqual({
+      corpo: { pedidoId: 7, email: 'ana@exemplo.test', origem: 'conversa-1' },
+      auth: 'Bearer servico',
+    });
+  });
+
+  it('status_pedido não aceita só o número', async () => {
+    consultaRecebida = undefined;
+    const r = await (await conectar()).callTool({ name: 'status_pedido', arguments: { pedidoId: 7 } });
+    expect(r.isError).toBe(true);
+    expect(consultaRecebida).toBeUndefined();
+  });
+
+  it('e-mail que não confere e número inexistente dão a mesma resposta; 429 manda chamar um atendente', async () => {
+    const cliente = await conectar();
+    const consultar = (pedidoId: number, email: string) =>
+      cliente.callTool({ name: 'status_pedido', arguments: { pedidoId, email } });
+    const alheio = await consultar(7, 'outro@exemplo.test');
+    const inexistente = await consultar(999, 'ana@exemplo.test');
+    expect(alheio.isError).toBe(true);
+    expect(textoDe(alheio)).toBe(textoDe(inexistente));
+    expect(textoDe(alheio)).toMatch(/Não encontrei um pedido com esse número e esse e-mail/);
+
+    msw.use(
+      http.post(`${API}/atendimento/pedidos/consulta`, () =>
+        HttpResponse.json({ erro: { codigo: 'MUITAS_TENTATIVAS', mensagem: 'x' } }, { status: 429 }),
+      ),
+    );
+    expect(textoDe(await consultar(7, 'ana@exemplo.test'))).toMatch(/chame um atendente/);
   });
 
   it('timeout da API vira mensagem para o modelo', async () => {
@@ -92,11 +130,11 @@ describe('servidor MCP da loja', () => {
     expect(pedidoRecebido).toBeUndefined();
 
     const rascunhoId = textoDe(r).match(/Rascunho (\S+)/)![1];
-    const c = await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId } });
+    const c = await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId, email: 'ana@exemplo.test' } });
     expect(JSON.parse(textoDe(c)).id).toBe(42);
-    expect(pedidoRecebido).toEqual({ itens: [{ produtoId: 1, qtd: 2 }] });
+    expect(pedidoRecebido).toEqual({ email: 'ana@exemplo.test', itens: [{ produtoId: 1, qtd: 2 }], chave: rascunhoId });
 
-    const deNovo = await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId } });
+    const deNovo = await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId, email: 'ana@exemplo.test' } });
     expect(deNovo.isError).toBe(true);
   });
 
@@ -108,8 +146,8 @@ describe('servidor MCP da loja', () => {
       arguments: { itens: [{ slug: 'vela-lavanda', qtd: 1 }, { slug: 'vela-lavanda', qtd: 1 }] },
     });
     const rascunhoId = textoDe(r).match(/Rascunho (\S+)/)![1];
-    await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId } });
-    expect(pedidoRecebido).toEqual({ itens: [{ produtoId: 1, qtd: 2 }] });
+    await cliente.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId, email: 'ana@exemplo.test' } });
+    expect(pedidoRecebido).toEqual({ email: 'ana@exemplo.test', itens: [{ produtoId: 1, qtd: 2 }], chave: rascunhoId });
   });
 
   it('rascunho vale em outra instância do servidor (serverless) e não aceita id adulterado', async () => {
@@ -121,13 +159,13 @@ describe('servidor MCP da loja', () => {
     const rascunhoId = textoDe(r).match(/Rascunho (\S+)/)![1];
 
     const outra = await conectar();
-    const adulterado = await outra.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId: rascunhoId.replace('1x2', '1x9') } });
+    const adulterado = await outra.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId: rascunhoId.replace('1x2', '1x9'), email: 'ana@exemplo.test' } });
     expect(adulterado.isError).toBe(true);
     expect(pedidoRecebido).toBeUndefined();
 
-    const c = await outra.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId } });
+    const c = await outra.callTool({ name: 'confirmar_pedido', arguments: { rascunhoId, email: 'ana@exemplo.test' } });
     expect(JSON.parse(textoDe(c)).id).toBe(42);
-    expect(pedidoRecebido).toEqual({ itens: [{ produtoId: 1, qtd: 2 }] });
+    expect(pedidoRecebido).toEqual({ email: 'ana@exemplo.test', itens: [{ produtoId: 1, qtd: 2 }], chave: rascunhoId });
   });
 
   it('rascunho recusa quantidade acima do estoque', async () => {
