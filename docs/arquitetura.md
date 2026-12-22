@@ -49,8 +49,33 @@ O painel usa o mesmo webhook no simulador (canal `simulador`), então o caminho 
 
 1. `criar_pedido_rascunho` consulta preço e estoque de cada item na loja e devolve o resumo com total. Nada é gravado. O id do rascunho carrega os itens e uma assinatura HMAC (`MCP_TOKEN`), então vale em qualquer instância serverless.
 2. O agente mostra o resumo e pede um "sim".
-3. `confirmar_pedido` só roda se a última fala do cliente for uma confirmação (`clienteConfirmou` em `apps/agente/src/guardrails.ts`); antes disso a tool devolve "Bloqueado". O servidor MCP recusa id sem assinatura válida (inventado ou adulterado) e, na mesma instância, id já confirmado.
+3. `confirmar_pedido` só roda se a última fala do cliente for uma confirmação (`clienteConfirmou` em `apps/agente/src/guardrails.ts`) e se o e-mail usado tiver sido escrito por ele; senão a tool devolve "Bloqueado". O servidor MCP recusa id sem assinatura válida (inventado ou adulterado) e, na mesma instância, id já confirmado. O id do rascunho vai para a loja como chave: repetido em outra instância, devolve o mesmo pedido.
 4. Com o pedido gravado, o webhook devolve `pedido` e o workflow 2 do n8n manda a confirmação ao cliente e registra em `pedidos_confirmados`.
+
+## Consulta de pedido
+
+```mermaid
+sequenceDiagram
+  participant C as Cliente
+  participant A as Agente
+  participant M as MCP
+  participant L as API da loja
+  C->>A: "status do pedido N"
+  A-->>C: pede o e-mail da compra
+  C->>A: e-mail
+  A->>A: o e-mail está em uma fala do cliente?
+  A->>M: status_pedido(N, e-mail) + cabeçalho x-origem (id da conversa)
+  M->>L: POST /atendimento/pedidos/consulta (token de serviço)
+  alt número e e-mail conferem
+    L-->>A: status, total e itens
+  else não existe ou não confere
+    L-->>A: 404 (mesma resposta nos dois casos)
+  else 5 erros em 15 min (pedido, e-mail ou conversa)
+    L-->>A: 429, o agente chama um atendente
+  end
+```
+
+O id da conversa vai no cabeçalho `x-origem`, preenchido pelo servidor; não é argumento de tool, então o modelo não o vê nem o troca. No modo local (`npm run api` e `npm run chat`) não há esse cabeçalho e valem só os limites por pedido e por e-mail.
 
 ## Estados da conversa
 
@@ -78,7 +103,9 @@ Em `aguardando_humano` e `humano` o agente não responde. O workflow 3 do n8n av
 ## Segurança
 
 - Webhook e MCP exigem token Bearer próprio (`WEBHOOK_TOKEN`, `MCP_TOKEN`); chaves só em variável de ambiente.
+- A loja é acessada com um token de serviço (`LOJA_API_TOKEN`) que só consulta e cria pedido.
+- Dado de pedido exige número e e-mail; o modelo não decide se o cliente está verificado.
 - O backend usa a service role do Supabase; o painel nunca: lê com a sessão do usuário e o RLS filtra por `app_metadata.papel` (`atendente` altera estado e grava mensagem de humano; `demo` só lê; sem papel, nada aparece).
 - O painel só consegue alterar as colunas `estado` e `atualizada_em` da conversa (grant por coluna).
 - Telefone nunca em texto aberto; a Evolution API não guarda mensagens nem contatos.
-- Prompt injection: regras da loja vêm só do RAG com fonte, e gravar pedido depende de código, não do modelo (os evals têm uma categoria para isso).
+- Prompt injection: regras da loja vêm só do RAG com fonte, e gravar e consultar pedido dependem de código, não do modelo (os evals têm uma categoria para isso).
