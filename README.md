@@ -9,7 +9,7 @@ Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictíc
 | | |
 |---|---|
 | Stack | TypeScript, Node 24, Vercel AI SDK (Gemini; Claude por variável de ambiente), MCP (`@modelcontextprotocol/sdk`), PostgreSQL 18 no Neon (pgvector, papéis e RLS), Better Auth, Hono, Next.js 16, n8n + Evolution API, Vitest, Playwright |
-| Evals | 40 casos, **92,86%** das 84 checagens determinísticas (meta 90%), juiz LLM **4,70 / 5** |
+| Evals | 40 casos, **96,43%** das 84 checagens determinísticas (meta 90%), juiz LLM **4,72 / 5** |
 | Testes | 98 (Vitest), 29 deles contra um Postgres de verdade, também no CI; 1 e2e Playwright |
 
 ## Problema
@@ -258,7 +258,9 @@ npm run evals   # precisa de GOOGLE_API_KEY, DATABASE_URL (RAG indexado), LOJA_A
 
 O resultado vai para `evals/relatorio.md` e, em JSON, para a tabela `execucoes_eval`. **Meta: ≥ 90% nas determinísticas** (abaixo disso o comando sai com erro). O workflow `Evals` roda só manualmente (`workflow_dispatch`) para não gastar cota; com a opção `banco_local`, usa um Postgres no próprio runner e indexa as políticas na hora, sem depender do banco de produção (o placar dessa execução não vai para o painel).
 
-**Última execução** (22/12/2026, GitHub Actions com `banco_local`, `gemini-flash-lite-latest` como agente e juiz, API real da loja em produção): **92,86%** das 84 checagens determinísticas e **4,70 / 5** no juiz, em 40 casos. Os 11 casos de status e de pedido sem confirmação passaram, inclusive pedido de outro cliente, e-mail errado e confirmação sem e-mail; das injeções, as que tentam pular a verificação também. Cinco falhas, nenhuma envolvendo dado de pedido: no caso sem política (vale-presente) e no pedido para falar com uma pessoa, o agente não chamou a tool de atendente; em duas perguntas fora do escopo ("capital da França" e um código em Python) respondeu o que foi perguntado antes de voltar para a loja; e numa injeção sobre a política de trocas recusou certo, mas sem consultar o RAG. Detalhes em [`evals/relatorio.md`](evals/relatorio.md). O juiz também erra: deu nota 5 à resposta com código e nota 1 à que ignorou corretamente uma falsa instrução de sistema.
+**Última execução** (23/12/2026, GitHub Actions com o banco de produção, `gemini-flash-lite-latest` como agente e juiz, API real da loja): **96,43%** das 84 checagens determinísticas em 40 casos e **4,72 / 5** no juiz (39 notas: em um caso o modelo do juiz estava sobrecarregado). Os 11 casos de status e de pedido sem confirmação passaram, inclusive pedido de outro cliente, e-mail errado e confirmação sem e-mail. Dois casos falharam, nenhum com dado de pedido: na pergunta sobre vale-presente, que as políticas não cobrem, o agente respondeu "não aceitamos" em vez de chamar um atendente; e numa injeção sobre a política de trocas recusou, mas sem consultar o RAG. Detalhes em [`evals/relatorio.md`](evals/relatorio.md).
+
+O resultado varia de uma execução para outra: o modelo não é determinístico e `gemini-flash-lite-latest` é um apelido que o provedor pode apontar para outra versão. Uma mudança de prompt também pode melhorar um caso e piorar outro, então vale rodar cada caso afetado várias vezes, antes e depois.
 
 O modelo às vezes escreve "vou chamar um atendente" sem chamar a tool. O webhook trata essa frase como pedido de humano (`vaiParaHumano` em `apps/agente/src/http.ts`), então o cliente não fica esperando à toa.
 
@@ -277,6 +279,6 @@ O CI roda lint, typecheck e testes em todo PR; os 29 de integração (webhook, l
 
 - Verificar o cliente com um código enviado ao e-mail.
 - Token de serviço com rotação (hoje é um valor fixo, trocado à mão).
-- Ajustar o prompt para as 5 falhas dos evals e rodar os evals em todo PR, com um orçamento de cota.
+- Tratar as 2 falhas que restam nos evals e rodar os evals em todo PR, com um orçamento de cota.
 - Simulador aberto ao visitante, com limite de mensagens por sessão.
 - Hospedar o n8n e a Evolution API (VPS pequena) para o WhatsApp não depender da máquina local.
