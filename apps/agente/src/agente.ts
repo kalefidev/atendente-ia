@@ -3,11 +3,11 @@ import { createMCPClient, type MCPTransport } from '@ai-sdk/mcp';
 import { Experimental_StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { bancoDoAgente } from './banco.ts';
 import { protegerConfirmacao, protegerEmail } from './guardrails.ts';
 import { PROMPT } from './prompt.ts';
 import { criarEmbedder } from './provedor.ts';
-import { buscarNoSupabase, criarConsultarPoliticas } from './rag/consultar.ts';
-import { criarSupabase } from './supabase.ts';
+import { buscarNoBanco, criarConsultarPoliticas } from './rag/consultar.ts';
 
 /** Quem decide o estado é o webhook: ao ver esta tool chamada, marca a conversa como aguardando_humano. */
 export const chamarAtendente = tool({
@@ -18,11 +18,10 @@ export const chamarAtendente = tool({
   execute: async () => 'Atendente chamado. Avise o cliente que uma pessoa da equipe vai continuar a conversa por aqui.',
 });
 
-/** Tools que rodam no próprio agente (fora do MCP). Sem Supabase no .env, o RAG fica de fora. */
+/** Tools que rodam no próprio agente (fora do MCP). Sem banco no .env, o RAG fica de fora. */
 export function ferramentasInternas(env = process.env): ToolSet {
   const tools: ToolSet = { chamar_atendente: chamarAtendente };
-  if (env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY)
-    tools.consultar_politicas = criarConsultarPoliticas(buscarNoSupabase(criarSupabase(env), criarEmbedder(env)));
+  if (env.DATABASE_URL) tools.consultar_politicas = criarConsultarPoliticas(buscarNoBanco(bancoDoAgente(env), criarEmbedder(env)));
   return tools;
 }
 

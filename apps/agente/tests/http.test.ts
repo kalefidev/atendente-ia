@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ModelMessage } from 'ai';
-import { createClient } from '@supabase/supabase-js';
+import pg from 'pg';
 import { criarApp, FALHA, pedidoConfirmado, vaiParaHumano, type Responder } from '../src/http.ts';
 import { anonimizarContato, criarMemoria, paraMensagens } from '../src/memoria.ts';
 
@@ -46,9 +46,8 @@ describe('dados pessoais e histórico', () => {
   });
 });
 
-// Integração com Postgres de verdade: `npx supabase start` e as variáveis abaixo (o CI faz isso).
-const url = process.env.SUPABASE_TESTE_URL;
-const chave = process.env.SUPABASE_TESTE_KEY;
+// Integração com Postgres de verdade: defina BANCO_TESTE_URL (o CI faz isso). O app usa o papel do agente, como em produção.
+const { BANCO_TESTE_URL, TESTE_AGENTE_URL } = process.env;
 
 describe('quando a conversa vai para humano', () => {
   it('tool chamar_atendente, falha do modelo ou resposta que promete chamar um atendente', () => {
@@ -62,10 +61,10 @@ describe('quando a conversa vai para humano', () => {
   });
 });
 
-describe.skipIf(!url || !chave)('POST /mensagens (Supabase local)', () => {
-  // O corpo do describe roda mesmo quando ele é pulado: o fallback só evita o erro de URL vazia.
-  const supabase = createClient(url || 'http://127.0.0.1:54321', chave || 'pulado', { auth: { persistSession: false } });
-  const memoria = criarMemoria(supabase, 'segredo-de-teste');
+describe.skipIf(!BANCO_TESTE_URL)('POST /mensagens (Postgres)', () => {
+  const dono = new pg.Pool({ connectionString: BANCO_TESTE_URL });
+  const agente = new pg.Pool({ connectionString: TESTE_AGENTE_URL });
+  const memoria = criarMemoria(agente, 'segredo-de-teste');
   const TOKEN = 'token-teste';
   let recebidos: ModelMessage[][] = [];
   let origens: (string | undefined)[] = [];
@@ -98,7 +97,8 @@ describe.skipIf(!url || !chave)('POST /mensagens (Supabase local)', () => {
     proxima = falar('Olá! Como posso ajudar?');
   });
   afterAll(async () => {
-    await supabase.from('conversas').delete().eq('canal', 'teste');
+    await dono.query("delete from conversas where canal = 'teste'");
+    await Promise.all([dono.end(), agente.end()]);
   });
 
   it('exige token e corpo válido', async () => {
@@ -116,10 +116,10 @@ describe.skipIf(!url || !chave)('POST /mensagens (Supabase local)', () => {
     expect(corpo).toMatchObject({ resposta: 'Olá! Como posso ajudar?', estado: 'bot' });
     expect(origens).toEqual([corpo.conversaId]);
 
-    const { data: conversa } = await supabase.from('conversas').select('*').eq('id', corpo.conversaId).single();
+    const conversa = (await dono.query('select * from conversas where id = $1', [corpo.conversaId])).rows[0];
     expect(conversa.contato_final).toBe(c.slice(-4));
     expect(JSON.stringify(conversa)).not.toContain(c.replace(/\D/g, ''));
-    const { data: mensagens } = await supabase.from('mensagens').select('autor, texto').eq('conversa_id', corpo.conversaId).order('id');
+    const { rows: mensagens } = await dono.query('select autor, texto from mensagens where conversa_id = $1 order by id', [corpo.conversaId]);
     expect(mensagens).toEqual([
       { autor: 'cliente', texto: 'oi' },
       { autor: 'agente', texto: 'Olá! Como posso ajudar?' },
@@ -166,6 +166,34 @@ describe.skipIf(!url || !chave)('POST /mensagens (Supabase local)', () => {
     const depois = await (await enviar(msg(c, 'alô?'))).json();
     expect(depois).toMatchObject({ estado: 'aguardando_humano', resposta: null });
     expect(recebidos).toHaveLength(1);
+  });
+
+  it('registra o pedido gravado uma vez só, com os 4 últimos dígitos', async () => {
+    const c = contato();
+    const pedido = { id: 1_000_000 + Math.floor(Math.random() * 1e9), totalCentavos: 5290, status: 'pendente' };
+    const value = { content: [{ type: 'text', text: JSON.stringify(pedido) }] };
+    const novas = [
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'confirmar_pedido', output: { type: 'json', value } }] },
+    ] as ModelMessage[];
+    proxima = { texto: 'Pedido gravado!', tools: ['confirmar_pedido'], novas };
+    expect((await (await enviar(msg(c, 'sim'))).json()).pedido).toEqual(pedido);
+    await enviar(msg(c, 'sim'));
+    const { rows } = await dono.query('delete from pedidos_confirmados where pedido_id = $1 returning total_centavos, contato_final', [pedido.id]);
+    expect(rows).toEqual([{ total_centavos: 5290, contato_final: c.slice(-4) }]);
+  });
+
+  it('lista para o alerta só quem espera humano há 10 a 15 min, com token', async () => {
+    const corpo = await (async () => {
+      proxima = falar('Vou chamar um atendente.', ['chamar_atendente']);
+      return (await enviar(msg(contato(), 'quero uma pessoa'))).json();
+    })();
+    const esperando = async (minutos: number) => {
+      await dono.query('update conversas set atualizada_em = now() - make_interval(mins => $2) where id = $1', [corpo.conversaId, minutos]);
+      const r = await app.request('/conversas/esperando', { headers: { authorization: `Bearer ${TOKEN}` } });
+      return ((await r.json()) as { id: string }[]).some((c) => c.id === corpo.conversaId);
+    };
+    expect([await esperando(5), await esperando(12), await esperando(20)]).toEqual([false, true, false]);
+    expect((await app.request('/conversas/esperando')).status).toBe(401);
   });
 
   it('se o agente falhar, o cliente recebe um aviso e a conversa vai para humano', async () => {
