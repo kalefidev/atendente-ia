@@ -1,6 +1,6 @@
 {
   "id": "atendPedidoConfi",
-  "name": "2 · Pedido confirmado → mensagem + registro",
+  "name": "2 · Pedido confirmado → mensagem",
   "nodes": [
     {
       "id": "b2a2c002-0000-4000-8000-000000000001",
@@ -9,14 +9,14 @@
       "typeVersion": 1.1,
       "position": [0, 0],
       "parameters": { "inputSource": "passthrough" },
-      "notes": "Recebe { instancia, jid, contatoFinal, conversaId, pedido: { id, totalCentavos, status } }."
+      "notes": "Recebe { instancia, jid, contatoFinal, conversaId, pedido: { id, totalCentavos, status } }. O registro em pedidos_confirmados é feito pelo próprio agente."
     },
     {
       "id": "b2a2c002-0000-4000-8000-000000000002",
       "name": "Mensagem de confirmação",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [240, -100],
+      "position": [240, 0],
       "parameters": {
         "method": "POST",
         "url": "={{ $env.EVOLUTION_URL }}/message/sendText/{{ $json.instancia }}",
@@ -27,38 +27,13 @@
         "jsonBody": "={{ JSON.stringify({ number: $json.jid, text: `✅ Pedido nº ${$json.pedido.id} registrado no Ateliê Vela. Total: ${($json.pedido.totalCentavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}. Avisaremos por aqui quando for enviado.` }) }}",
         "options": {}
       }
-    },
-    {
-      "id": "b2a2c002-0000-4000-8000-000000000003",
-      "name": "Registra no Supabase",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [240, 100],
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $env.SUPABASE_URL }}/rest/v1/pedidos_confirmados?on_conflict=pedido_id",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "apikey", "value": "={{ $env.SUPABASE_SERVICE_ROLE_KEY }}" },
-            { "name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_SERVICE_ROLE_KEY }}" },
-            { "name": "Prefer", "value": "resolution=ignore-duplicates,return=minimal" }
-          ]
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ pedido_id: $json.pedido.id, conversa_id: $json.conversaId, total_centavos: $json.pedido.totalCentavos, contato_final: $json.contatoFinal }) }}",
-        "options": {}
-      },
-      "notes": "Why HTTP: a tabela fica no Supabase do projeto e a chave vem do .env pelo compose, sem credencial salva no n8n. Mesmo pedido de novo é ignorado (unique pedido_id)."
     }
   ],
   "connections": {
     "Chamado pelo workflow 1": {
       "main": [
         [
-          { "node": "Mensagem de confirmação", "type": "main", "index": 0 },
-          { "node": "Registra no Supabase", "type": "main", "index": 0 }
+          { "node": "Mensagem de confirmação", "type": "main", "index": 0 }
         ]
       ]
     }

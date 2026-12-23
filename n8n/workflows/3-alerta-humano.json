@@ -18,28 +18,12 @@
       "position": [220, 0],
       "parameters": {
         "method": "GET",
-        "url": "={{ $env.SUPABASE_URL }}/rest/v1/conversas",
-        "sendQuery": true,
-        "queryParameters": {
-          "parameters": [
-            { "name": "select", "value": "id,canal,contato_final,atualizada_em" },
-            { "name": "estado", "value": "eq.aguardando_humano" },
-            {
-              "name": "and",
-              "value": "=(atualizada_em.lt.{{ $now.minus({ minutes: 10 }).toUTC().toISO() }},atualizada_em.gte.{{ $now.minus({ minutes: 15 }).toUTC().toISO() }})"
-            }
-          ]
-        },
+        "url": "={{ $env.AGENTE_URL }}/conversas/esperando",
         "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "apikey", "value": "={{ $env.SUPABASE_SERVICE_ROLE_KEY }}" },
-            { "name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_SERVICE_ROLE_KEY }}" }
-          ]
-        },
+        "headerParameters": { "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $env.WEBHOOK_TOKEN }}" }] },
         "options": {}
       },
-      "notes": "Why HTTP: Supabase do projeto com a chave do .env. Janela de 10 a 15 min sem atividade, rodando a cada 5 min: cada conversa gera um alerta só, sem guardar estado."
+      "notes": "API do agente (apps/agente): conversas esperando humano sem atividade há 10 a 15 min. Rodando a cada 5 min, cada conversa gera um alerta só, sem guardar estado. O n8n não tem acesso ao banco."
     },
     {
       "id": "b3a3c003-0000-4000-8000-000000000003",
