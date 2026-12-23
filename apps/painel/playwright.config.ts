@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
-// Mesmo .env da raiz: Supabase (usuário de teste), API do agente (modelo de verdade, RAG e API da loja).
+// Mesmo .env da raiz: banco (usuário de teste), API do agente (modelo de verdade, RAG e API da loja).
 try {
   process.loadEnvFile('../../.env');
 } catch {

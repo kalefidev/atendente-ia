@@ -1,7 +1,19 @@
 'use client';
 
 import { useActionState } from 'react';
-import { entrar, entrarComoVisitante } from '../acoes';
+import { entrarComoVisitante } from '../acoes';
+
+async function entrar(_anterior: string | null, form: FormData) {
+  const r = await fetch('/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: form.get('email'), password: form.get('senha') }),
+  });
+  if (r.status === 429) return 'Muitas tentativas. Espere um minuto.';
+  if (!r.ok) return 'E-mail ou senha inválidos.';
+  window.location.assign('/conversas');
+  return null;
+}
 
 export default function Login() {
   const [erro, acao, enviando] = useActionState(entrar, null);

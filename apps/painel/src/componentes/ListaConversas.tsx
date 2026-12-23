@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { dataHora, ESTADOS, ROTULO_ESTADO, type Conversa } from '@/lib/tipos';
+import { dataHora, ESTADOS, nomeContato, ROTULO_ESTADO, type Conversa } from '@/lib/tipos';
 
 export function FiltroEstado({ atual }: { atual?: string }) {
   const opcoes = [{ valor: '', rotulo: 'Todas' }, ...ESTADOS.map((e) => ({ valor: e, rotulo: ROTULO_ESTADO[e] }))];
@@ -34,7 +34,7 @@ export function ListaConversas({ conversas }: { conversas: Conversa[] }) {
         {conversas.map((c) => (
           <tr key={c.id}>
             <td>
-              <Link href={`/conversas/${c.id}`}>final {c.contato_final}</Link>
+              <Link href={`/conversas/${c.id}`}>{nomeContato(c)}</Link>
             </td>
             <td>{c.canal}</td>
             <td>

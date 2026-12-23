@@ -1,29 +1,10 @@
-import { createServerClient } from '@supabase/ssr';
+import { getSessionCookie } from 'better-auth/cookies';
 import { NextResponse, type NextRequest } from 'next/server';
 
-/** Renova a sessão do Supabase a cada requisição e manda quem não entrou para /login. */
-export async function proxy(request: NextRequest) {
-  let resposta = NextResponse.next({ request });
-  const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
-    cookies: {
-      getAll: () => request.cookies.getAll(),
-      setAll(novos, headers) {
-        novos.forEach(({ name, value }) => request.cookies.set(name, value));
-        resposta = NextResponse.next({ request });
-        novos.forEach(({ name, value, options }) => resposta.cookies.set(name, value, options));
-        Object.entries(headers ?? {}).forEach(([k, v]) => resposta.headers.set(k, v));
-      },
-    },
-  });
-
-  // Nada entre createServerClient e getClaims: é aqui que o token é validado e renovado.
-  const { data } = await supabase.auth.getClaims();
-  if (!data?.claims && !request.nextUrl.pathname.startsWith('/login')) {
-    const url = request.nextUrl.clone();
-    url.pathname = '/login';
-    return NextResponse.redirect(url);
-  }
-  return resposta;
+/** Atalho: sem cookie de sessão, vai para /login. Quem valida a sessão é cada página e ação (lib/acesso.ts). */
+export function proxy(request: NextRequest) {
+  if (getSessionCookie(request) || request.nextUrl.pathname.startsWith('/login')) return NextResponse.next();
+  return NextResponse.redirect(new URL('/login', request.url));
 }
 
 export const config = {
