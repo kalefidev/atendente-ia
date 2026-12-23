@@ -5,7 +5,7 @@ import { criarModelo } from './provedor.ts';
 
 const mcp = await conectarMcp();
 const internas = ferramentasInternas();
-if (!internas.consultar_politicas) console.warn('[aviso] sem SUPABASE_* no .env: perguntas de política ficam sem RAG');
+if (!internas.consultar_politicas) console.warn('[aviso] sem DATABASE_URL no .env: perguntas de política ficam sem RAG');
 const responder = criarAgente({ model: criarModelo(), tools: { ...(await mcp.tools()), ...internas } });
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 let historico: ModelMessage[] = [];
