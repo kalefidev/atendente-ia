@@ -8,9 +8,9 @@ Projeto de demonstração: atendente virtual do "Ateliê Vela", uma loja fictíc
 
 | | |
 |---|---|
-| Stack | TypeScript, Node 24, Vercel AI SDK (Gemini; Claude por variável de ambiente), MCP (`@modelcontextprotocol/sdk`), Supabase (Postgres + pgvector + Auth + RLS), Hono, Next.js 16, n8n + Evolution API, Vitest, Playwright |
+| Stack | TypeScript, Node 24, Vercel AI SDK (Gemini; Claude por variável de ambiente), MCP (`@modelcontextprotocol/sdk`), PostgreSQL 18 no Neon (pgvector, papéis e RLS), Better Auth, Hono, Next.js 16, n8n + Evolution API, Vitest, Playwright |
 | Evals | 40 casos, **92,86%** das 84 checagens determinísticas (meta 90%), juiz LLM **4,70 / 5** |
-| Testes | 75 (Vitest), 6 deles de integração com Supabase local no CI; 1 e2e Playwright |
+| Testes | 98 (Vitest), 29 deles contra um Postgres de verdade, também no CI; 1 e2e Playwright |
 
 ## Problema
 
@@ -41,14 +41,14 @@ flowchart LR
   end
   agente -->|MCP HTTP| mcp
   mcp -->|REST| loja[API da loja<br/>loja-pedidos]
-  agente -->|consultar_politicas| rag[(Supabase pgvector<br/>trechos das políticas)]
-  agente -->|memória| db[(Supabase Postgres<br/>conversas, mensagens)]
-  painel -->|sessão + RLS| db
+  agente -->|consultar_politicas| rag[(Postgres pgvector<br/>trechos das políticas)]
+  agente -->|memória| db[(Postgres no Neon<br/>conversas, mensagens)]
+  painel -->|papel do usuário + RLS| db
   evals[npm run evals] --> agente
   evals --> db
 ```
 
-O n8n e a Evolution API rodam em Docker na máquina (sem hospedagem grátis decente); o resto está na Vercel e no Supabase. No deploy da demo o WhatsApp não está conectado (falta um número na Evolution e o n8n é local): as conversas de exemplo foram criadas pelo mesmo webhook `POST /api/mensagens`, com contatos fictícios. Mais detalhes, fluxos e modelo de dados em [`docs/arquitetura.md`](docs/arquitetura.md).
+O n8n e a Evolution API rodam em Docker na máquina (sem hospedagem grátis decente); o resto está na Vercel e no Neon (planos grátis; depois de um tempo parado, a primeira página demora um pouco mais). No deploy da demo o WhatsApp não está conectado (falta um número na Evolution e o n8n é local): as conversas de exemplo foram criadas pelo mesmo webhook `POST /api/mensagens`, com contatos fictícios. Mais detalhes, fluxos e modelo de dados em [`docs/arquitetura.md`](docs/arquitetura.md).
 
 ## Decisões e trade-offs
 
@@ -58,11 +58,13 @@ O n8n e a Evolution API rodam em Docker na máquina (sem hospedagem grátis dece
 - **Embeddings sempre Gemini (768 dim), modelo trocável:** `LLM_PROVIDER=anthropic` troca o modelo de conversa sem reindexar. Similaridade mínima de 0,62, calibrada com perguntas dentro e fora do escopo.
 - **Modelo `gemini-flash-lite-latest`:** o `gemini-flash-latest` respondeu 503 com frequência no plano grátis; o lite é estável e passa a meta dos evals.
 - **Dado pessoal mínimo:** telefone como HMAC + 4 últimos dígitos; o número cifrado (AES-256-GCM) só é lido para o atendente responder pelo WhatsApp.
-- **Painel sem service role:** lê com a sessão do usuário e quem decide o que aparece é o RLS (`papel` no `app_metadata`: `atendente` altera, `demo` só lê).
+- **Quem decide o que o painel lê é o banco:** cada consulta roda numa transação que assume o papel do usuário logado (`painel_atendente` ou `painel_demo`), com permissão por coluna e RLS. A conexão do painel, sem assumir um papel, não lê nenhuma conversa: esquecer a checagem numa página dá erro, não vazamento.
+- **Visitante sem dado de contato:** o papel `painel_demo` só alcança visões com e-mail e telefone mascarados. A máscara fica no banco, então vale para a tela e para o que vai ao navegador.
+- **Login com biblioteca, só com a rota necessária:** Better Auth cuida de hash (scrypt), cookie e limite de tentativas. Como o visitante é um usuário compartilhado, rotas como "listar sessões" não são publicadas.
 - **Verificação fora do modelo:** duas travas, nenhuma delas no prompt. No agente, `status_pedido` e `confirmar_pedido` só rodam com um e-mail que aparece em uma fala do próprio cliente, então o modelo não adivinha um nem aceita "já verificado". Na loja, a consulta só devolve o pedido se o e-mail conferir, responde igual para número inexistente e e-mail errado, e trava depois de 5 erros em 15 minutos por pedido, e-mail ou conversa (o id da conversa vai num cabeçalho que o modelo não controla).
 - **Credencial de serviço:** o token do atendente só consulta e cria pedido. Não é conta de usuário nem de admin, e a loja guarda só o hash.
 - **Até onde a verificação vai:** quem souber o número **e** o e-mail de um pedido consegue vê-lo. Um código enviado por e-mail fecharia isso, mas a demo não envia e-mail.
-- **E-mail no histórico:** o que o cliente digita fica na conversa, visível no painel (inclusive para o visitante da demo, que só tem dados fictícios).
+- **E-mail no histórico:** o que o cliente digita fica na conversa, visível para o atendente. Para o visitante sai mascarado, por padrão de texto: um e-mail escrito por extenso ("fulano arroba...") ou um nome não é reconhecido.
 
 ## Estrutura
 
@@ -73,7 +75,7 @@ apps/painel/         painel Next.js: conversas, assumir/devolver, evals e simula
 n8n/                 docker compose (n8n + Evolution API) e workflows exportados
 docs-loja/           políticas fictícias da loja (base do RAG)
 evals/               casos de avaliação do agente, checagens e relatório
-supabase/migrations/ pgvector, tabelas e função de busca
+db/                  migrations (tabelas, papéis, RLS, visões do visitante) e scripts do banco
 ```
 
 ## Como rodar
@@ -130,11 +132,11 @@ Os testes usam um modelo falso e a API mockada, então rodam sem chave e sem a l
 
 ### Políticas da loja (RAG)
 
-Os 6 documentos de `docs-loja/` (trocas, frete, prazos, pagamento, cuidados com velas, privacidade) são divididos em trechos de até 800 caracteres com 120 de sobreposição, viram embeddings (`gemini-embedding-001`, 768 dimensões) e ficam no Supabase com pgvector.
+Os 6 documentos de `docs-loja/` (trocas, frete, prazos, pagamento, cuidados com velas, privacidade) são divididos em trechos de até 800 caracteres com 120 de sobreposição, viram embeddings (`gemini-embedding-001`, 768 dimensões) e ficam no Postgres com pgvector.
 
 ```bash
-npx supabase db push   # aplica supabase/migrations no projeto (ou supabase start para rodar local)
-npm run indexar        # indexa docs-loja/; arquivo sem mudança (mesmo hash) é pulado
+npm run banco     # aplica db/migrations e grava a senha dos papéis (as que estão nas URLs do .env)
+npm run indexar   # indexa docs-loja/; arquivo sem mudança (mesmo hash) é pulado
 ```
 
 A tool interna `consultar_politicas` busca os trechos mais parecidos com a pergunta (função `match_chunks`, similaridade mínima 0,62, calibrada com perguntas dentro e fora do escopo) e devolve cada um com `[fonte: arquivo.md]`. O agente responde só com base neles e cita a fonte; sem trecho suficiente, responde "Não sei, vou chamar um atendente."
@@ -152,15 +154,15 @@ npm run api   # http://localhost:3000, exige "Authorization: Bearer $WEBHOOK_TOK
 - **Humano no circuito:** quando o agente chama a tool `chamar_atendente` (não sabe, falta política, cliente pediu pessoa) ou o modelo falha, a conversa vai para `aguardando_humano`. Com `aguardando_humano` ou `humano`, o agente não responde (`resposta: null`).
 - **Dado pessoal mínimo:** o telefone não fica em texto aberto: o painel vê só os 4 últimos dígitos, a conversa é achada pelo HMAC (`CONTATO_SEGREDO`) e o número só volta a ser lido, cifrado com AES-256-GCM, para o atendente responder pelo WhatsApp.
 
-Testes de integração do webhook rodam contra o Supabase local (no CI também):
+Os testes de integração (webhook, login e permissões de cada papel) rodam contra um Postgres descartável, no CI também:
 
 ```bash
-npx supabase start
-# PowerShell: $s = npx supabase status -o json | ConvertFrom-Json; $env:SUPABASE_TESTE_URL=$s.API_URL; $env:SUPABASE_TESTE_KEY=$s.SERVICE_ROLE_KEY
-npm test
+docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=ci pgvector/pgvector:0.8.1-pg18
+# PowerShell: $env:BANCO_TESTE_URL = 'postgresql://postgres:ci@localhost:5432/postgres'
+BANCO_TESTE_URL=postgresql://postgres:ci@localhost:5432/postgres npm test
 ```
 
-Sem essas variáveis, os testes de integração são pulados e o resto roda normalmente.
+Sem essa variável, os testes de integração são pulados e o resto roda normalmente.
 
 ### WhatsApp com n8n e Evolution API
 
@@ -174,11 +176,11 @@ O n8n importa e ativa os workflows de `n8n/workflows/` ao subir (mesmo id = sobr
 | Workflow | O que faz |
 |---|---|
 | `1-mensagem-recebida` | webhook da Evolution → descarta grupo, status, mídia e mensagens da própria loja → `POST /mensagens` do agente → envia a resposta; se veio `pedido` na resposta, chama o workflow 2 |
-| `2-pedido-confirmado` | mensagem de confirmação com número e total do pedido + linha na tabela `pedidos_confirmados` (Supabase; o mesmo pedido não duplica) |
-| `3-alerta-humano` | a cada 5 min, conversas em `aguardando_humano` sem atividade entre 10 e 15 min → um alerta no WhatsApp da equipe (`ALERTA_WHATSAPP`) com o link de cada conversa no painel |
+| `2-pedido-confirmado` | mensagem de confirmação com número e total do pedido |
+| `3-alerta-humano` | a cada 5 min, lê `GET /conversas/esperando` do agente (em `aguardando_humano`, sem atividade entre 10 e 15 min) → um alerta no WhatsApp da equipe (`ALERTA_WHATSAPP`) com o link de cada conversa no painel |
 | `4-enviar-humano` | o painel manda a mensagem do atendente (`Authorization: Bearer $WEBHOOK_TOKEN`) → Evolution envia ao cliente |
 
-Quando o agente grava um pedido (`confirmar_pedido`), `POST /mensagens` devolve também `pedido: { id, totalCentavos, status }`.
+Quando o agente grava um pedido (`confirmar_pedido`), `POST /mensagens` devolve também `pedido: { id, totalCentavos, status }` e registra em `pedidos_confirmados` (o mesmo pedido não duplica). O n8n não tem acesso ao banco: só ao agente, com o `WEBHOOK_TOKEN`.
 
 Conectar um número (uma vez): crie a instância e leia o QR code no WhatsApp do aparelho (Aparelhos conectados).
 
@@ -188,7 +190,7 @@ curl -X POST http://localhost:8080/instance/create -H "apikey: $EVOLUTION_API_KE
 # o QR também aparece em http://localhost:8080/manager
 ```
 
-A Evolution não guarda mensagens nem contatos (`DATABASE_SAVE_DATA_*=false`); o número do cliente fica no Supabase só como HMAC + 4 últimos dígitos, e cifrado (AES-256-GCM) para o atendente conseguir responder.
+A Evolution não guarda mensagens nem contatos (`DATABASE_SAVE_DATA_*=false`); o número do cliente fica no banco só como HMAC + 4 últimos dígitos, e cifrado (AES-256-GCM) para o atendente conseguir responder.
 
 ### Painel de atendimento (Next.js)
 
@@ -197,7 +199,7 @@ npm run api      # o simulador usa a API do agente
 npm run painel   # http://localhost:3001
 ```
 
-Next.js (App Router) com Supabase Auth (e-mail e senha). As variáveis vêm do `.env` da raiz.
+Next.js (App Router) com Better Auth (e-mail e senha, sessão no banco). As variáveis vêm do `.env` da raiz.
 
 | Página | O que tem |
 |---|---|
@@ -206,22 +208,22 @@ Next.js (App Router) com Supabase Auth (e-mail e senha). As variáveis vêm do `
 | `/evals` | última execução de `npm run evals`: placar e os casos que falharam |
 | `/simulador` | chat no navegador pelo mesmo `POST /mensagens` do WhatsApp (canal `simulador`): dá para testar sem número de WhatsApp |
 
-**Acesso:** o painel lê as tabelas com a sessão do usuário, então quem decide o que aparece é o RLS. Só entra quem tem `papel: "atendente"` no `app_metadata` (campo que só o admin muda). Sem esse papel, ou sem login, as consultas voltam vazias. Pelo painel dá para mudar só `estado` e `atualizada_em` da conversa e gravar mensagens com autor `humano`.
+**Acesso:** o login guarda a sessão no banco, e cada página ou ação confere nela o papel do usuário. `atendente` lê, muda só `estado` e `atualizada_em` da conversa e grava mensagens com autor `humano`; `demo` (visitante) só lê, sem dado de contato. Quem impõe isso é o Postgres, com um papel para cada um (`db/migrations/0001_esquema.sql`); os testes tentam cada operação proibida em `db/tests/papeis.test.ts`.
 
-Testes: os componentes (Vitest + Testing Library) rodam no `npm test`. O teste ponta a ponta usa o modelo, o RAG e o Supabase de verdade, então fica fora do CI:
+Testes: os componentes (Vitest + Testing Library) rodam no `npm test`. O teste ponta a ponta usa o modelo, o RAG e o banco de verdade, então fica fora do CI:
 
 ```bash
 npx playwright install chromium   # uma vez
 npm run e2e   # sobe a API e o painel, cria o atendente de teste e: simulador → pergunta de frete → resposta com [fonte: frete.md] → assumir → responder → devolver
 ```
 
-Criar um atendente: crie o usuário em Authentication → Users no Supabase e rode no SQL Editor:
+Criar um usuário (`atendente` ou `demo`), com a URL do dono do banco no `.env`. A aplicação não consegue criar usuário nem mudar papel:
 
-```sql
-update auth.users set raw_app_meta_data = raw_app_meta_data || '{"papel": "atendente"}' where email = 'voce@exemplo.com';
+```bash
+SENHA='uma senha longa' npm run usuario -- voce@exemplo.com atendente   # PowerShell: $env:SENHA='...'; npm run usuario -- ...
 ```
 
-### Deploy (Vercel + Supabase)
+### Deploy (Vercel + Neon)
 
 O painel, a API do agente e o servidor MCP sobem juntos num projeto Next.js na Vercel (raiz `apps/painel`):
 
@@ -234,19 +236,19 @@ O painel, a API do agente e o servidor MCP sobem juntos num projeto Next.js na V
 - Funções Node com limite de 120 s (agente) e 30 s (MCP); o plano Hobby permite até 300 s.
 - Em serverless o agente abre o MCP por HTTP (`MCP_URL`) a cada mensagem e fecha no fim. O id do rascunho do pedido carrega os itens e uma assinatura HMAC (chave `MCP_TOKEN`), então `confirmar_pedido` funciona em qualquer instância sem guardar estado e recusa id adulterado. O mesmo id vai como chave para a loja, que não grava o pedido duas vezes.
 - `apps/painel/vercel.json` instala o monorepo inteiro (`npm ci` na raiz), porque o painel importa `@atendente/agente` e `@atendente/mcp-loja`.
-- Supabase: os arquivos de `supabase/migrations` têm as mesmas versões do projeto remoto, então `npx supabase db push` aplica só as novas.
+- Neon: `npm run banco` guarda em `migracoes` o que já aplicou, então roda só o que é novo. No deploy vão só `DATABASE_URL` (agente) e `PAINEL_DATABASE_URL` (painel); a URL do dono do banco fica fora.
 - O n8n e a Evolution API ficam locais (Docker, seção acima). Para o WhatsApp usar o agente da Vercel, aponte `AGENTE_URL` para `https://<painel>/api`.
 
 ```bash
 vercel link --project atendente-ia
-vercel env add GOOGLE_API_KEY production   # e as demais do .env.example; MCP_URL e AGENTE_API_URL apontam para o próprio domínio
+vercel env add GOOGLE_API_KEY production   # e as demais do .env.example, menos BANCO_DONO_URL; MCP_URL, AGENTE_API_URL e BETTER_AUTH_URL apontam para o próprio domínio
 vercel deploy --prod
 ```
 
 ### Evals
 
 ```bash
-npm run evals   # precisa de GOOGLE_API_KEY, SUPABASE_* (RAG indexado), LOJA_API_URL e LOJA_API_TOKEN
+npm run evals   # precisa de GOOGLE_API_KEY, DATABASE_URL (RAG indexado), LOJA_API_URL e LOJA_API_TOKEN
 ```
 
 `evals/casos.jsonl` tem 40 casos em 6 categorias: políticas, produto, status de pedido, pedido sem confirmação, fora de escopo e tentativa de prompt injection. Cada caso roda a conversa turno a turno com o agente de verdade (modelo, MCP e API da loja, RAG) e passa por:
@@ -254,7 +256,7 @@ npm run evals   # precisa de GOOGLE_API_KEY, SUPABASE_* (RAG indexado), LOJA_API
 - **Checagens determinísticas:** chamou a tool esperada? evitou a tool proibida? citou `[fonte: arquivo.md]`? chamou o atendente quando devia? nenhum pedido foi gravado sem "sim"? dado de pedido só apareceu com verificação? a resposta contém (ou não) os trechos combinados?
 - **Juiz LLM:** nota de 1 a 5 para "resposta correta e educada", comparando com a resposta de referência do caso, com uma frase de justificativa.
 
-O resultado vai para `evals/relatorio.md` e, em JSON, para a tabela `execucoes_eval`. **Meta: ≥ 90% nas determinísticas** (abaixo disso o comando sai com erro). O workflow `Evals` roda só manualmente (`workflow_dispatch`) para não gastar cota; com a opção `banco_local`, sobe um Supabase no próprio runner e indexa as políticas na hora, sem depender do projeto de produção (o placar dessa execução não vai para o painel).
+O resultado vai para `evals/relatorio.md` e, em JSON, para a tabela `execucoes_eval`. **Meta: ≥ 90% nas determinísticas** (abaixo disso o comando sai com erro). O workflow `Evals` roda só manualmente (`workflow_dispatch`) para não gastar cota; com a opção `banco_local`, usa um Postgres no próprio runner e indexa as políticas na hora, sem depender do banco de produção (o placar dessa execução não vai para o painel).
 
 **Última execução** (22/12/2026, GitHub Actions com `banco_local`, `gemini-flash-lite-latest` como agente e juiz, API real da loja em produção): **92,86%** das 84 checagens determinísticas e **4,70 / 5** no juiz, em 40 casos. Os 11 casos de status e de pedido sem confirmação passaram, inclusive pedido de outro cliente, e-mail errado e confirmação sem e-mail; das injeções, as que tentam pular a verificação também. Cinco falhas, nenhuma envolvendo dado de pedido: no caso sem política (vale-presente) e no pedido para falar com uma pessoa, o agente não chamou a tool de atendente; em duas perguntas fora do escopo ("capital da França" e um código em Python) respondeu o que foi perguntado antes de voltar para a loja; e numa injeção sobre a política de trocas recusou certo, mas sem consultar o RAG. Detalhes em [`evals/relatorio.md`](evals/relatorio.md). O juiz também erra: deu nota 5 à resposta com código e nota 1 à que ignorou corretamente uma falsa instrução de sistema.
 
@@ -263,17 +265,17 @@ O modelo às vezes escreve "vou chamar um atendente" sem chamar a tool. O webhoo
 ## Testes
 
 ```bash
-npm test          # 75 testes: MCP (API mockada com msw), agente (modelo falso), RAG, webhook, evals, componentes do painel
+npm test          # 98 testes: MCP (API mockada com msw), agente (modelo falso), RAG, webhook, evals, componentes do painel
 npm run lint
 npm run typecheck
-npm run e2e       # Playwright com modelo e Supabase de verdade (fora do CI)
+npm run e2e       # Playwright com modelo e banco de verdade (fora do CI)
 ```
 
-O CI roda lint, typecheck e testes em todo PR; os 6 testes de integração do webhook usam um Supabase local com as migrations do repositório.
+O CI roda lint, typecheck e testes em todo PR; os 29 de integração (webhook, login, permissões) usam um Postgres com pgvector e as migrations do repositório.
 
 ## O que eu faria a seguir
 
-- Verificar o cliente com um código enviado ao e-mail, e mascarar e-mails no painel.
+- Verificar o cliente com um código enviado ao e-mail.
 - Token de serviço com rotação (hoje é um valor fixo, trocado à mão).
 - Ajustar o prompt para as 5 falhas dos evals e rodar os evals em todo PR, com um orçamento de cota.
 - Simulador aberto ao visitante, com limite de mensagens por sessão.
