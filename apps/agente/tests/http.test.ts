@@ -31,17 +31,18 @@ describe('dados pessoais e histórico', () => {
   });
 
   it('devolve o pedido gravado por confirmar_pedido (para o n8n confirmar e registrar)', () => {
-    const resultado = (value: object): ModelMessage => ({
+    // Formato real do @ai-sdk/mcp, copiado de uma conversa em produção.
+    const resultado = (text: string): ModelMessage => ({
       role: 'tool',
-      content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'confirmar_pedido', output: { type: 'json', value } as never }],
+      content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'confirmar_pedido', output: { type: 'content', value: [{ type: 'text', text }] } }],
     });
     const pedido = { id: 42, totalCentavos: 11980, status: 'pendente', itens: [] };
-    expect(pedidoConfirmado([resultado({ content: [{ type: 'text', text: JSON.stringify(pedido) }] })])).toEqual({
+    expect(pedidoConfirmado([resultado(JSON.stringify(pedido))])).toEqual({
       id: 42,
       totalCentavos: 11980,
       status: 'pendente',
     });
-    expect(pedidoConfirmado([resultado({ content: [{ type: 'text', text: 'Estoque insuficiente' }], isError: true })])).toBeNull();
+    expect(pedidoConfirmado([resultado('Estoque insuficiente')])).toBeNull();
     expect(pedidoConfirmado([{ role: 'assistant', content: 'Confirma?' }])).toBeNull();
   });
 });
@@ -171,9 +172,9 @@ describe.skipIf(!BANCO_TESTE_URL)('POST /mensagens (Postgres)', () => {
   it('registra o pedido gravado uma vez só, com os 4 últimos dígitos', async () => {
     const c = contato();
     const pedido = { id: 1_000_000 + Math.floor(Math.random() * 1e9), totalCentavos: 5290, status: 'pendente' };
-    const value = { content: [{ type: 'text', text: JSON.stringify(pedido) }] };
+    const value = [{ type: 'text', text: JSON.stringify(pedido) }];
     const novas = [
-      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'confirmar_pedido', output: { type: 'json', value } }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'confirmar_pedido', output: { type: 'content', value } }] },
     ] as ModelMessage[];
     proxima = { texto: 'Pedido gravado!', tools: ['confirmar_pedido'], novas };
     expect((await (await enviar(msg(c, 'sim'))).json()).pedido).toEqual(pedido);

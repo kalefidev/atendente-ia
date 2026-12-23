@@ -35,11 +35,11 @@ export function pedidoConfirmado(novas: ModelMessage[]): PedidoConfirmado | null
     if (m.role !== 'tool') continue;
     for (const p of m.content) {
       if (p.type !== 'tool-result' || p.toolName !== 'confirmar_pedido') continue;
-      // Tool do MCP chega como {content: [{type: 'text', text: '<json do pedido>'}], isError?}.
-      const r = p.output.type === 'json' ? (p.output.value as { isError?: boolean; content?: { text?: string }[] }) : null;
-      if (!r || r.isError) continue;
+      // Tool do MCP chega como {type: 'content', value: [{type: 'text', text: '<json do pedido>'}]}; erro vem como texto comum.
+      const parte = p.output.type === 'content' ? p.output.value[0] : undefined;
+      if (parte?.type !== 'text') continue;
       try {
-        const pedido = JSON.parse(r.content?.[0]?.text ?? '');
+        const pedido = JSON.parse(parte.text);
         if (typeof pedido?.id === 'number') return { id: pedido.id, totalCentavos: pedido.totalCentavos, status: pedido.status };
       } catch {
         // texto que não é o pedido em JSON: ignora
