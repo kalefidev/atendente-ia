@@ -8,12 +8,19 @@ on:
         required: false
         default: gemini-flash-lite-latest
       banco_local:
-        description: Supabase local no runner (políticas indexadas na hora; o placar não vai para o painel)
+        description: Postgres descartável no runner (políticas indexadas na hora; o placar não vai para o painel)
         type: boolean
         default: false
 jobs:
   evals:
     runs-on: ubuntu-latest
+    services:
+      banco:
+        image: pgvector/pgvector:0.8.1-pg18
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,28 +28,21 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # Não depende do projeto de produção (que pausa por inatividade): migrations + índice das políticas.
-      - if: inputs.banco_local
-        uses: supabase/setup-cli@v1
-        with:
-          version: 3.7.0 # fixa: "latest" depende da API do GitHub, que limita requisições
+      # Não depende do banco de produção: esquema + índice das políticas.
       - if: inputs.banco_local
         run: |
-          supabase start -x realtime,storage-api,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor,postgres-meta
-          supabase status -o json > "$RUNNER_TEMP/supabase.json"
-          echo "SUPABASE_URL=$(jq -r .API_URL "$RUNNER_TEMP/supabase.json")" >> "$GITHUB_ENV"
-          echo "SUPABASE_SERVICE_ROLE_KEY=$(jq -r .SERVICE_ROLE_KEY "$RUNNER_TEMP/supabase.json")" >> "$GITHUB_ENV"
-      - if: inputs.banco_local
-        run: npm run indexar
+          echo "DATABASE_URL=postgresql://atendente_agente:ci@localhost:5432/postgres" >> "$GITHUB_ENV"
+          export DATABASE_URL=postgresql://atendente_agente:ci@localhost:5432/postgres
+          npm run banco
+          npm run indexar
         env:
+          BANCO_DONO_URL: postgresql://postgres:ci@localhost:5432/postgres
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      # Banco de produção, com o papel do agente: lê as políticas e grava o placar que o painel mostra.
       - if: ${{ !inputs.banco_local }}
-        run: |
-          echo "SUPABASE_URL=$URL" >> "$GITHUB_ENV"
-          echo "SUPABASE_SERVICE_ROLE_KEY=$CHAVE" >> "$GITHUB_ENV"
+        run: echo "DATABASE_URL=$URL" >> "$GITHUB_ENV"
         env:
-          URL: ${{ secrets.SUPABASE_URL }}
-          CHAVE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          URL: ${{ secrets.DATABASE_URL }}
       - run: npm run evals
         env:
           LOJA_API_URL: https://loja-pedidos-opal.vercel.app/api
