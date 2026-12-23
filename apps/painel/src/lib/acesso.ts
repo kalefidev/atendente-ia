@@ -1,15 +1,26 @@
-import { criarSupabase } from './supabase';
+import type { Conexao } from '@atendente/agente/banco';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { cache } from 'react';
+import { auth, banco } from './auth';
+import { comPapel, type Papel } from './papeis';
 
-/** Papel no app_metadata (o admin define; o usuário não consegue mudar): "atendente" ou "demo" (visitante, só leitura). */
-export async function papel(): Promise<string | undefined> {
-  const { data } = await (await criarSupabase()).auth.getClaims();
-  return data?.claims.app_metadata?.papel;
+/** Papel de quem está logado, conferido no banco (uma vez por página): "atendente" ou "demo" (visitante, só leitura). */
+export const papel = cache(async (): Promise<Papel | undefined> => {
+  const sessao = await auth.api.getSession({ headers: await headers() });
+  const p = sessao?.user.papel;
+  return p === 'atendente' || p === 'demo' ? p : undefined;
+});
+
+/** Consulta de página: sem sessão, volta para o login; com sessão, lê com o papel do usuário. */
+export async function consultar<T>(consulta: (db: Conexao) => Promise<T>): Promise<T> {
+  const p = await papel();
+  if (!p) redirect('/login');
+  return comPapel(banco, p, consulta);
 }
 
-/** Só quem tem papel "atendente" muda alguma coisa. O RLS confere o mesmo. */
+/** Toda ação que muda algo ou chama o modelo passa por aqui. O banco recusa o mesmo para o papel "demo". */
 export async function exigirAtendente() {
-  const supabase = await criarSupabase();
-  const { data } = await supabase.auth.getClaims();
-  if (data?.claims.app_metadata?.papel !== 'atendente') throw new Error('Acesso só para atendentes.');
-  return supabase;
+  if ((await papel()) !== 'atendente') throw new Error('Acesso só para atendentes.');
+  return <T>(consulta: (db: Conexao) => Promise<T>) => comPapel(banco, 'atendente', consulta);
 }

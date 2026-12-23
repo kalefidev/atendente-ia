@@ -1,9 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { generateText, Output, type LanguageModel, type ModelMessage } from 'ai';
 import { z } from 'zod';
+import { bancoDoAgente } from '../apps/agente/src/banco.ts';
 import { conectarMcp, criarAgente, ferramentasInternas } from '../apps/agente/src/agente.ts';
 import { criarModelo } from '../apps/agente/src/provedor.ts';
-import { criarSupabase } from '../apps/agente/src/supabase.ts';
 import { checar, relatorioMarkdown, resumir, type Caso, type Execucao, type ResultadoCaso } from './checagens.ts';
 
 /** Meta das checagens determinísticas (%). Abaixo dela o comando sai com erro. */
@@ -62,7 +62,7 @@ async function main() {
   const pausa = Number(process.env.EVALS_PAUSA_MS ?? 0);
 
   const internas = ferramentasInternas();
-  if (!internas.consultar_politicas) throw new Error('Os evals precisam do RAG: defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY');
+  if (!internas.consultar_politicas) throw new Error('Os evals precisam do RAG: defina DATABASE_URL (com as políticas indexadas)');
   const mcp = await conectarMcp();
   const responder = criarAgente({ model: modelo, tools: { ...(await mcp.tools()), ...internas }, maxRetries: 4 });
 
@@ -89,16 +89,17 @@ async function main() {
 
   const resumo = resumir(resultados);
   await writeFile(new URL('relatorio.md', import.meta.url), relatorioMarkdown(resultados, nomeModelo));
-  const { error } = await criarSupabase()
-    .from('execucoes_eval')
-    .insert({
-      modelo: nomeModelo,
-      total_casos: resumo.casos,
-      deterministicas: resumo.deterministicas,
-      nota_media: resumo.notaMedia,
-      resultado: { resumo, casos: resultados },
-    });
-  if (error) console.warn(`[aviso] não salvou em execucoes_eval: ${error.message}`);
+  const banco = bancoDoAgente();
+  await banco
+    .query('insert into execucoes_eval (modelo, total_casos, deterministicas, nota_media, resultado) values ($1, $2, $3, $4, $5)', [
+      nomeModelo,
+      resumo.casos,
+      resumo.deterministicas,
+      resumo.notaMedia,
+      JSON.stringify({ resumo, casos: resultados }),
+    ])
+    .catch((e: Error) => console.warn(`[aviso] não salvou em execucoes_eval: ${e.message}`));
+  await banco.end();
 
   console.log(
     `\nDeterminísticas: ${resumo.deterministicas}% (meta ${META}%) · juiz: ${resumo.notaMedia ?? '-'} / 5 · evals/relatorio.md`,

@@ -1,7 +1,7 @@
 import { embed, tool, type EmbeddingModel } from 'ai';
 import { z } from 'zod';
 import { DIMENSOES } from '../provedor.ts';
-import type { Supabase } from '../supabase.ts';
+import type { Banco } from '../banco.ts';
 
 export type Trecho = { arquivo: string; conteudo: string; similaridade: number };
 export type Buscar = (pergunta: string) => Promise<Trecho[]>;
@@ -28,7 +28,7 @@ export function criarConsultarPoliticas(buscar: Buscar) {
 }
 
 /** Busca no pgvector: embedding da pergunta + função match_chunks. */
-export function buscarNoSupabase(supabase: Supabase, embedder: EmbeddingModel, quantos = 4, minimo = 0.62): Buscar {
+export function buscarNoBanco(banco: Banco, embedder: EmbeddingModel, quantos = 4, minimo = 0.62): Buscar {
   return async (pergunta) => {
     const { embedding } = await embed({
       model: embedder,
@@ -36,12 +36,11 @@ export function buscarNoSupabase(supabase: Supabase, embedder: EmbeddingModel, q
       dimensions: DIMENSOES,
       providerOptions: { google: { taskType: 'RETRIEVAL_QUERY' } },
     });
-    const { data, error } = await supabase.rpc('match_chunks', {
-      query_embedding: JSON.stringify(embedding),
-      match_count: quantos,
-      min_similarity: minimo,
-    });
-    if (error) throw new Error(`Busca nas políticas falhou: ${error.message}`);
-    return data as Trecho[];
+    const { rows } = await banco.query<Trecho>('select arquivo, conteudo, similaridade from match_chunks($1, $2, $3)', [
+      JSON.stringify(embedding),
+      quantos,
+      minimo,
+    ]);
+    return rows;
   };
 }

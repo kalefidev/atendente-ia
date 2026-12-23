@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./http": "./src/http.ts"
+    "./http": "./src/http.ts",
+    "./banco": "./src/banco.ts"
   },
   "scripts": {
     "chat": "tsx --env-file-if-exists=../../.env src/chat.ts",
@@ -17,9 +18,10 @@
     "@atendente/mcp-loja": "*",
     "@hono/node-server": "^2.1.13",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@supabase/supabase-js": "^2.120.0",
+    "@vercel/functions": "^4.0.7",
     "ai": "^7.1.5",
     "hono": "^4.13.27",
+    "pg": "^8.23.1",
     "zod": "^4.6.7"
   }
 }

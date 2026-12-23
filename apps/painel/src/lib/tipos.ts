@@ -10,31 +10,27 @@ export const ROTULO_ESTADO: Record<Estado, string> = {
 export type Conversa = {
   id: string;
   canal: string;
-  contato_final: string;
+  /** 4 últimos dígitos do telefone; o visitante não recebe. */
+  contato_final: string | null;
   estado: Estado;
-  atualizada_em: string;
+  atualizada_em: Date | string;
 };
+
+export const nomeContato = (c: Pick<Conversa, 'id' | 'contato_final'>) =>
+  c.contato_final ? `final ${c.contato_final}` : `cliente ${c.id.slice(0, 4)}`;
 
 export type Mensagem = {
   id: number;
   autor: 'cliente' | 'agente' | 'humano';
   texto: string;
-  criada_em: string;
+  criada_em: Date | string;
   /** Tools que o agente chamou para chegar nesta resposta. */
   tools?: string[];
 };
 
-type Passo = { role: string; content: string | { type: string; toolName?: string }[] };
-
-/** Nomes das tools chamadas nos passos que o agente grava com a resposta (coluna mensagens.passos). */
-export const toolsDosPassos = (passos: unknown): string[] =>
-  ((passos as Passo[] | null) ?? []).flatMap((m) =>
-    m.role === 'assistant' && Array.isArray(m.content) ? m.content.flatMap((p) => (p.type === 'tool-call' && p.toolName ? [p.toolName] : [])) : [],
-  );
-
-/** Colunas da mensagem para o painel; `passos` vira só a lista de tools. */
-export const COLUNAS_MENSAGEM = 'id, autor, texto, criada_em, passos';
-export const paraMensagem = ({ passos, ...m }: Mensagem & { passos?: unknown }): Mensagem => ({ ...m, tools: toolsDosPassos(passos) });
+/** Mensagens de uma conversa, com o papel de quem está logado. Os passos do modelo não saem do banco, só os nomes das tools. */
+export const SQL_MENSAGENS =
+  'select id::int, autor, texto, tools, criada_em from mensagens where conversa_id = $1 order by mensagens.id limit 200';
 
 export type CasoEval = {
   id: string;
@@ -48,14 +44,13 @@ export type CasoEval = {
 };
 
 export type ExecucaoEval = {
-  id: number;
-  criada_em: string;
+  criada_em: Date | string;
   modelo: string;
   total_casos: number;
-  deterministicas: number;
-  nota_media: number | null;
+  deterministicas: number | string; // numeric chega como texto
+  nota_media: number | string | null;
   resultado: { casos: CasoEval[] };
 };
 
-export const dataHora = (iso: string) =>
-  new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' });
+export const dataHora = (data: Date | string) =>
+  new Date(data).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' });

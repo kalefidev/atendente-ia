@@ -6,25 +6,12 @@ import { Historico } from '../src/componentes/Historico';
 import { FiltroEstado, ListaConversas } from '../src/componentes/ListaConversas';
 import { PlacarEvals } from '../src/componentes/PlacarEvals';
 import { Simulador } from '../src/componentes/Simulador';
-import { toolsDosPassos, type ExecucaoEval, type Mensagem } from '../src/lib/tipos';
+import type { ExecucaoEval, Mensagem } from '../src/lib/tipos';
 
 afterEach(cleanup);
 
 const agora = '2026-12-15T15:00:00Z';
 const msg = (id: number, autor: Mensagem['autor'], texto: string): Mensagem => ({ id, autor, texto, criada_em: agora });
-
-describe('toolsDosPassos', () => {
-  it('extrai os nomes das tools chamadas nos passos gravados pelo agente', () => {
-    const passos = [
-      { role: 'assistant', content: [{ type: 'tool-call', toolName: 'buscar_produtos' }] },
-      { role: 'tool', content: [{ type: 'tool-result', toolName: 'buscar_produtos' }] },
-      { role: 'assistant', content: [{ type: 'text', text: 'oi' }, { type: 'tool-call', toolName: 'consultar_politicas' }] },
-      { role: 'assistant', content: 'só texto' },
-    ];
-    expect(toolsDosPassos(passos)).toEqual(['buscar_produtos', 'consultar_politicas']);
-    expect(toolsDosPassos(null)).toEqual([]);
-  });
-});
 
 describe('Historico', () => {
   it('mostra quem falou cada mensagem', () => {
@@ -55,6 +42,11 @@ describe('ListaConversas e FiltroEstado', () => {
     );
     expect(screen.getByRole('link', { name: 'final 5432' }).getAttribute('href')).toBe('/conversas/c1');
     expect(screen.getByText('Aguardando humano')).toBeTruthy();
+  });
+
+  it('sem os dígitos (visitante), usa o começo do id da conversa', () => {
+    render(<ListaConversas conversas={[{ id: 'ab12cd34', canal: 'simulador', contato_final: null, estado: 'bot', atualizada_em: agora }]} />);
+    expect(screen.getByRole('link', { name: 'cliente ab12' })).toBeTruthy();
   });
 
   it('marca o filtro atual', () => {
@@ -125,7 +117,6 @@ describe('Simulador', () => {
 
 describe('PlacarEvals', () => {
   const execucao: ExecucaoEval = {
-    id: 1,
     criada_em: agora,
     modelo: 'gemini-flash-lite-latest',
     total_casos: 2,

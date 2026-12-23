@@ -1,6 +1,6 @@
 import { createCipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import type { ModelMessage } from 'ai';
-import type { Supabase } from './supabase.ts';
+import type { Banco } from './banco.ts';
 
 export type Estado = 'bot' | 'aguardando_humano' | 'humano';
 export type Autor = 'cliente' | 'agente' | 'humano';
@@ -35,59 +35,71 @@ export function paraMensagens(linhas: Linha[]): ModelMessage[] {
   });
 }
 
-function ok<T>({ data, error }: { data: T; error: { message: string; code?: string } | null }): T {
-  if (error) throw new Error(error.message);
-  return data;
-}
-
-export function criarMemoria(supabase: Supabase, segredo: string) {
+export function criarMemoria(banco: Banco, segredo: string) {
   return {
     async abrirConversa(canal: string, contato: string): Promise<Conversa> {
-      const dados = { canal, ...anonimizarContato(canal, contato, segredo), contato_cifrado: cifrarContato(contato, segredo) };
-      // upsert com ignoreDuplicates não devolve a linha que já existia: busca depois.
-      ok(await supabase.from('conversas').upsert(dados, { onConflict: 'canal,contato_hash', ignoreDuplicates: true }));
-      return ok(
-        await supabase
-          .from('conversas')
-          .select('id, estado')
-          .eq('canal', canal)
-          .eq('contato_hash', dados.contato_hash)
-          .single(),
-      ) as Conversa;
+      const { contato_hash, contato_final } = anonimizarContato(canal, contato, segredo);
+      // "do nothing" não devolve a linha que já existia: busca depois.
+      await banco.query(
+        `insert into conversas (canal, contato_hash, contato_final, contato_cifrado) values ($1, $2, $3, $4)
+         on conflict (canal, contato_hash) do nothing`,
+        [canal, contato_hash, contato_final, cifrarContato(contato, segredo)],
+      );
+      const { rows } = await banco.query<Conversa>('select id, estado from conversas where canal = $1 and contato_hash = $2', [
+        canal,
+        contato_hash,
+      ]);
+      return rows[0];
     },
 
     /** Grava a mensagem. Devolve false se o id externo já foi recebido (webhook repetido). */
     async registrar(conversaId: string, autor: Autor, texto: string, extra: { idExterno?: string; passos?: ModelMessage[] } = {}) {
-      const { error } = await supabase.from('mensagens').insert({
-        conversa_id: conversaId,
-        autor,
-        texto,
-        id_externo: extra.idExterno ?? null,
-        passos: extra.passos ?? null,
-      });
-      if (error?.code === '23505') return false;
-      if (error) throw new Error(error.message);
-      ok(await supabase.from('conversas').update({ atualizada_em: new Date().toISOString() }).eq('id', conversaId));
-      return true;
+      const { rowCount } = await banco.query(
+        `with nova as (
+           insert into mensagens (conversa_id, autor, texto, id_externo, passos) values ($1, $2, $3, $4, $5)
+           on conflict do nothing
+           returning conversa_id
+         )
+         update conversas set atualizada_em = now() from nova where conversas.id = nova.conversa_id`,
+        [conversaId, autor, texto, extra.idExterno ?? null, extra.passos ? JSON.stringify(extra.passos) : null],
+      );
+      return rowCount === 1;
     },
 
     /** Últimas `n` mensagens da conversa, da mais antiga para a mais nova, prontas para o modelo. */
     async historico(conversaId: string, n: number): Promise<ModelMessage[]> {
-      const linhas = ok(
-        await supabase
-          .from('mensagens')
-          .select('autor, texto, passos')
-          .eq('conversa_id', conversaId)
-          .order('id', { ascending: false })
-          .limit(n),
-      ) as Linha[];
+      const { rows: linhas } = await banco.query<Linha>(
+        'select autor, texto, passos from mensagens where conversa_id = $1 order by id desc limit $2',
+        [conversaId, n],
+      );
       // A janela começa sempre numa fala do cliente (alguns provedores recusam histórico começando pelo modelo).
       const inicio = linhas.reverse().findIndex((l) => l.autor === 'cliente');
       return inicio === -1 ? [] : paraMensagens(linhas.slice(inicio));
     },
 
     async mudarEstado(conversaId: string, estado: Estado) {
-      ok(await supabase.from('conversas').update({ estado }).eq('id', conversaId));
+      await banco.query('update conversas set estado = $2 where id = $1', [conversaId, estado]);
+    },
+
+    /** Pedido gravado na loja; o mesmo pedido de novo é ignorado. */
+    async registrarPedido(conversaId: string, pedido: { id: number; totalCentavos: number }) {
+      await banco.query(
+        `insert into pedidos_confirmados (pedido_id, conversa_id, total_centavos, contato_final)
+         select $2, id, $3, contato_final from conversas where id = $1
+         on conflict do nothing`,
+        [conversaId, pedido.id, pedido.totalCentavos],
+      );
+    },
+
+    /** Conversas que passaram a esperar humano há 10 a 15 min: consultada a cada 5 min, cada uma gera um alerta só. */
+    async esperandoHumano() {
+      const { rows } = await banco.query<{ id: string; canal: string; contato_final: string; atualizada_em: Date }>(
+        `select id, canal, contato_final, atualizada_em from conversas
+         where estado = 'aguardando_humano'
+           and atualizada_em < now() - interval '10 minutes' and atualizada_em >= now() - interval '15 minutes'
+         order by atualizada_em`,
+      );
+      return rows;
     },
   };
 }

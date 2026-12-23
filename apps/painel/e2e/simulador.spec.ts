@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-// Ponta a ponta de verdade: painel → POST /mensagens → agente (modelo, RAG no Supabase) → painel.
+// Ponta a ponta de verdade: painel → POST /mensagens → agente (modelo, RAG no Postgres) → painel.
 test('simulador: pergunta de frete tem resposta com fonte, e o atendente assume a conversa', async ({ page }) => {
   await page.goto('/simulador');
   await page.getByLabel('Mensagem').fill('Qual o valor mínimo para ter frete grátis?');

@@ -10,5 +10,5 @@
     "verbatimModuleSyntax": true,
     "types": ["node"]
   },
-  "include": ["packages/*/src", "packages/*/tests", "apps/agente/src", "apps/agente/tests", "evals", "*.ts"]
+  "include": ["packages/*/src", "packages/*/tests", "apps/agente/src", "apps/agente/tests", "db", "evals", "*.ts"]
 }

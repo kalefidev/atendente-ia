@@ -6,6 +6,14 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    # Banco descartável para os testes de permissão, login e webhook (as migrations rodam no começo dos testes).
+    services:
+      banco:
+        image: pgvector/pgvector:0.8.1-pg18
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,14 +23,6 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      # Postgres + PostgREST locais com as migrations, para os testes de integração do webhook.
-      - uses: supabase/setup-cli@v1
-        with:
-          version: latest
-      - run: supabase start -x realtime,storage-api,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor,postgres-meta
-      - name: Variáveis do Supabase local
-        run: |
-          supabase status -o json > "$RUNNER_TEMP/supabase.json"
-          echo "SUPABASE_TESTE_URL=$(jq -r .API_URL "$RUNNER_TEMP/supabase.json")" >> "$GITHUB_ENV"
-          echo "SUPABASE_TESTE_KEY=$(jq -r .SERVICE_ROLE_KEY "$RUNNER_TEMP/supabase.json")" >> "$GITHUB_ENV"
       - run: npm test
+        env:
+          BANCO_TESTE_URL: postgresql://postgres:ci@localhost:5432/postgres

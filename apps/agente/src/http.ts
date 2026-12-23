@@ -3,10 +3,10 @@ import { Hono } from 'hono';
 import { bearerAuth } from 'hono/bearer-auth';
 import type { ModelMessage } from 'ai';
 import { z } from 'zod';
+import { bancoDoAgente } from './banco.ts';
 import { conectarMcp, criarAgente, ferramentasInternas } from './agente.ts';
 import { criarMemoria, type Memoria } from './memoria.ts';
 import { criarModelo } from './provedor.ts';
-import { criarSupabase } from './supabase.ts';
 
 /** `origem` é o id da conversa: a loja usa para limitar tentativas de consulta. O modelo não vê. */
 export type Responder = (
@@ -35,11 +35,11 @@ export function pedidoConfirmado(novas: ModelMessage[]): PedidoConfirmado | null
     if (m.role !== 'tool') continue;
     for (const p of m.content) {
       if (p.type !== 'tool-result' || p.toolName !== 'confirmar_pedido') continue;
-      // Tool do MCP chega como {content: [{type: 'text', text: '<json do pedido>'}], isError?}.
-      const r = p.output.type === 'json' ? (p.output.value as { isError?: boolean; content?: { text?: string }[] }) : null;
-      if (!r || r.isError) continue;
+      // Tool do MCP chega como {type: 'content', value: [{type: 'text', text: '<json do pedido>'}]}; erro vem como texto comum.
+      const parte = p.output.type === 'content' ? p.output.value[0] : undefined;
+      if (parte?.type !== 'text') continue;
       try {
-        const pedido = JSON.parse(r.content?.[0]?.text ?? '');
+        const pedido = JSON.parse(parte.text);
         if (typeof pedido?.id === 'number') return { id: pedido.id, totalCentavos: pedido.totalCentavos, status: pedido.status };
       } catch {
         // texto que não é o pedido em JSON: ignora
@@ -49,7 +49,10 @@ export function pedidoConfirmado(novas: ModelMessage[]): PedidoConfirmado | null
   return null;
 }
 
-/** Webhook do atendimento: POST /mensagens {id, canal, contato, texto} → {conversaId, estado, resposta, pedido}. */
+/**
+ * Webhook do atendimento: POST /mensagens {id, canal, contato, texto} → {conversaId, estado, resposta, pedido}.
+ * GET /conversas/esperando: as que esperam humano, para o alerta do n8n.
+ */
 export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
   memoria: Memoria;
   responder: Responder;
@@ -59,6 +62,9 @@ export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
   const app = new Hono();
   app.get('/saude', (c) => c.json({ ok: true }));
   app.use('/mensagens', bearerAuth({ token }));
+  app.use('/conversas/*', bearerAuth({ token }));
+
+  app.get('/conversas/esperando', async (c) => c.json(await memoria.esperandoHumano()));
 
   app.post('/mensagens', async (c) => {
     const entrada = Entrada.safeParse(await c.req.json().catch(() => null));
@@ -85,7 +91,10 @@ export function criarApp({ memoria, responder, token, historicoMax = 20 }: {
       await memoria.mudarEstado(conversa.id, 'aguardando_humano');
       saida.estado = 'aguardando_humano';
     }
-    return c.json({ ...saida, resposta, pedido: pedidoConfirmado(r.novas) });
+    const pedido = pedidoConfirmado(r.novas);
+    // O pedido já está na loja: falha neste registro não pode virar erro para o cliente.
+    if (pedido) await memoria.registrarPedido(conversa.id, pedido).catch((e: Error) => console.error('[pedido]', e.message));
+    return c.json({ ...saida, resposta, pedido });
   });
 
   return app;
@@ -105,7 +114,7 @@ export const responderPorMensagem: Responder = async (historico, origem) => {
 export function appDoAmbiente(responder: Responder = responderPorMensagem, env = process.env) {
   const { WEBHOOK_TOKEN: token, CONTATO_SEGREDO: segredo } = env;
   if (!token || !segredo) throw new Error('Defina WEBHOOK_TOKEN e CONTATO_SEGREDO no .env');
-  return criarApp({ memoria: criarMemoria(criarSupabase(env), segredo), responder, token });
+  return criarApp({ memoria: criarMemoria(bancoDoAgente(env), segredo), responder, token });
 }
 
 if (import.meta.main) {
